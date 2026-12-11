@@ -434,4 +434,13 @@ for k, v in rows.items():
         print('   ', r)
 PY
 
+say "KRK SAMPLE DUMP"
+for m in 85 6%D1%82%D1%80 4%D1%82 2; do
+  echo "=== m=$m"
+  curl -sS -m 40 "https://mu-kgt.ru/informing/wap/marsh/?m=$m&action=getMarshData" -o "krk_$m.json" || continue
+  echo "bytes: $(wc -c < krk_$m.json)"
+  cp "krk_$m.json" "ci/krk_$m.json" 2>/dev/null || { mkdir -p ci; cp "krk_$m.json" "ci/krk_$m.json"; }
+done
+ls -la ci/ | head -20
+
 say "DONE"
