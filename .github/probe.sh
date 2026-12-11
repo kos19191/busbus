@@ -443,4 +443,35 @@ for m in 85 6%D1%82%D1%80 4%D1%82 2; do
 done
 ls -la ci/ | head -20
 
+
+say "KRK SESSION + VARIANTS"
+rm -f cj.txt
+curl -sS -m 30 -c cj.txt "https://mu-kgt.ru/informing/" -o krk_main.html || true
+echo "cookies:"; grep -v '^#' cj.txt | awk '{print $6}' | head -10
+wc -c krk_main.html
+for u in \
+  "https://mu-kgt.ru/informing/wap/marsh/?m=6%D1%82%D1%80&action=getMarshData" \
+  "https://mu-kgt.ru/informing/wap/marsh/?m=85&action=getMarshData" \
+  "https://mu-kgt.ru/informing/wap/marsh/?m=85&action=getMarshData&type=1" ; do
+  echo "=== $u"
+  curl -sS -m 30 -b cj.txt -c cj.txt -H "Referer: https://mu-kgt.ru/informing/wap/marsh/?m=85" "$u" -o /tmp/x.json || continue
+  python3 - <<'PY' || true
+import json
+try:
+    d = json.load(open('/tmp/x.json', encoding='utf-8', errors='replace'))
+except Exception as e:
+    print('parse fail', e); raise SystemExit
+for direction, line in (d.get('ts_line') or {}).items():
+    ts = [r for r in line if r.get('obj') == 'ts']
+    stops = [r for r in line if r.get('obj') == 'stop']
+    print(f'  {direction}: stops={len(stops)} vehicles={len(ts)}', ts[:2])
+print('  endstop:', (d.get('ts_endstop') or [])[:2])
+PY
+done
+
+say "KRK ONLINE PAGE"
+curl -sS -m 30 -b cj.txt "https://mu-kgt.ru/informing/wap/online/" -o on.html || true
+wc -c on.html
+grep -oE 'action=[A-Za-z_]+|url:\s*"[^"]+"|\$\.(ajax|get|post)\([^)]{0,80}' on.html | head -20 || true
+grep -oE '[a-zA-Z_]+\.php[^"'"'"' ]*' on.html | sort -u | head -20 || true
 say "DONE"
