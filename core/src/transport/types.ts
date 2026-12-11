@@ -1,16 +1,15 @@
-/** Общие модели данных BusBus. Ничего платформенного — только типы. */
+/** Общие модели данных BusBus. Город один — Красноярск. Ничего платформенного. */
 
-export type CityId = 'nsk' | 'krsk';
+export type CityId = 'krsk';
 
-export type TransportKind = 'bus' | 'trolley' | 'tram' | 'minibus' | 'electro';
+export type TransportKind = 'bus' | 'trolley' | 'tram' | 'electro';
 
-export const TRANSPORT_KINDS: TransportKind[] = ['bus', 'trolley', 'tram', 'minibus', 'electro'];
+export const TRANSPORT_KINDS: TransportKind[] = ['tram', 'trolley', 'bus', 'electro'];
 
 export const KIND_LABEL: Record<TransportKind, string> = {
   bus: 'Автобус',
   trolley: 'Троллейбус',
   tram: 'Трамвай',
-  minibus: 'Маршрутка',
   electro: 'Электробус',
 };
 
@@ -18,7 +17,6 @@ export const KIND_LABEL_PLURAL: Record<TransportKind, string> = {
   bus: 'Автобусы',
   trolley: 'Троллейбусы',
   tram: 'Трамваи',
-  minibus: 'Маршрутки',
   electro: 'Электробусы',
 };
 
@@ -26,7 +24,6 @@ export const KIND_COLOR: Record<TransportKind, string> = {
   bus: '#ff7a1a',
   trolley: '#3b82f6',
   tram: '#e11d48',
-  minibus: '#8b5cf6',
   electro: '#059669',
 };
 
@@ -34,106 +31,89 @@ export const KIND_EMOJI: Record<TransportKind, string> = {
   bus: '🚌',
   trolley: '🚎',
   tram: '🚋',
-  minibus: '🚐',
   electro: '⚡',
 };
 
 export interface CityConfig {
   id: CityId;
-  /** Отображаемое название */
   title: string;
-  /** Центр города [lat, lon] */
-  center: [number, number];
-  zoom: number;
-  /** Часовой сдвиг в минутах (для парсинга времени источника) */
+  /** Часовой сдвиг в минутах (для времени источника) */
   utcOffsetMinutes: number;
   /** Краткое описание источника данных */
   sourceNote: string;
   /** Ссылка на официальный сайт */
   sourceUrl: string;
-  /** Есть ли у источника реальные ETA по остановкам */
-  hasStopEta: boolean;
-  /** Есть ли координаты машин */
-  hasCoords: boolean;
 }
 
-export const CITIES: Record<CityId, CityConfig> = {
-  nsk: {
-    id: 'nsk',
-    title: 'Новосибирск',
-    center: [55.0084, 82.9357],
-    zoom: 12,
-    utcOffsetMinutes: 420,
-    sourceNote: 'ЦУГАЭТ / map.nskgortrans.ru',
-    sourceUrl: 'https://map.nskgortrans.ru/',
-    hasStopEta: true,
-    hasCoords: true,
-  },
-  krsk: {
-    id: 'krsk',
-    title: 'Красноярск',
-    center: [56.0153, 92.8932],
-    zoom: 12,
-    utcOffsetMinutes: 420,
-    sourceNote: 'Красноярскгортранс / mu-kgt.ru',
-    sourceUrl: 'https://mu-kgt.ru/informing/wap/marsh/',
-    hasStopEta: true,
-    hasCoords: false,
-  },
+export const CITY: CityConfig = {
+  id: 'krsk',
+  title: 'Красноярск',
+  utcOffsetMinutes: 420,
+  sourceNote: 'Красноярскгортранс · mu-kgt.ru',
+  sourceUrl: 'https://mu-kgt.ru/informing/wap/marsh/',
 };
 
 export type DataMode = 'live' | 'demo';
 
 export interface Route {
-  /** Стабильный ключ внутри города, например `bus:13` */
+  /** Стабильный ключ, например `bus:85` */
   id: string;
   city: CityId;
   kind: TransportKind;
-  /** Номер маршрута для показа: «13», «45К», «1т» */
+  /** Номер маршрута для показа: «85», «4т», «6тр» */
   number: string;
   /** Идентификатор маршрута в источнике (для запросов) */
   sourceId: string;
-  /** Дополнительный идентификатор у источника (тип/направление) */
-  sourceKind?: string;
-  /** Начальная остановка */
+  /** Начальная остановка (направление A) */
   from?: string;
-  /** Конечная остановка */
+  /** Конечная остановка (направление A) */
   to?: string;
+  /** Количество остановок в направлении A, если известно из каталога */
+  stopsCount?: number;
 }
 
+/** Остановка в упорядоченном списке маршрута. */
+export interface RouteStop {
+  name: string;
+  /** Регистрационный номер остановки в источнике */
+  regnum?: number;
+  /** Прогноз прибытия (приходит только с живым ответом) */
+  eta?: Arrival;
+}
+
+/**
+ * Машина на линии. Координат источник не отдаёт: известна только позиция
+ * в очереди остановок. `stopIndex` — номер остановки, к которой машина
+ * подъезжает (0 — ещё до первой/на первой), `meters` — «менее N метров».
+ */
 export interface Vehicle {
-  /** Уникальный в рамках города id */
   id: string;
   routeId: string;
   routeNumber: string;
   kind: TransportKind;
-  lat: number;
-  lon: number;
-  /** Направление движения в градусах, 0 = север */
-  bearing?: number;
-  speedKmh?: number;
-  /** Серверное время последнего обновления координаты, мс epoch */
-  updatedAt?: number;
-  /** Бортовой/государственный номер, если известен */
+  /** Направление в источнике: «A» или «B» */
+  direction: string;
+  /** Индекс остановки, к которой едет машина */
+  stopIndex: number;
+  /** Расстояние до этой остановки, если источник его сообщил */
+  meters?: number;
+  /** Готовый текст источника: «менее 370 метров до …» */
+  note?: string;
+  /** Бортовой номер */
   label?: string;
-  /** Текст состояния: «Обеденный перерыв», «Отстой»… */
-  status?: string;
-  /** Ближайшие остановки с прогнозом (если известны) */
+  /** Модель машины */
+  model?: string;
+  /** Машина стоит на конечной */
+  atEndstop?: boolean;
+  /** Ближайшие остановки с прогнозом */
   upcoming?: Arrival[];
-  /** Направление («A» / «B» или подпись) */
-  direction?: string;
-  /** Насколько позиция приблизительна (0..1), для отрисовки «нечёткого» маркера */
-  approx?: boolean;
 }
 
 export interface Arrival {
-  /** Название остановки */
   stop: string;
-  /** Идентификатор остановки в источнике (если есть) */
-  stopId?: string;
-  /** Время прибытия в минутах от «сейчас» (может быть 0..N) */
+  /** Минуты до прибытия */
   minutes?: number;
-  /** Текст времени в формате источника («11:45») */
+  /** Время «чч:мм» из источника */
   time?: string;
   /** Расстояние до остановки, метры */
   meters?: number;
@@ -142,20 +122,19 @@ export interface Arrival {
 export interface Stop {
   id: string;
   name: string;
-  lat: number;
-  lon: number;
+  /** Маршруты, которые проходят через остановку (ключи `bus:85`) */
   routes?: string[];
-  /** Идентификатор в источнике (для табло) */
-  sourceId?: string;
 }
 
 export interface StopBoardEntry {
+  routeId: string;
   routeNumber: string;
   kind: TransportKind;
   minutes: number;
   /** Время «чч:мм» */
   time?: string;
-  label?: string;
+  /** Направление (конечная), если известно */
+  direction?: string;
 }
 
 export interface StopBoard {
@@ -165,12 +144,14 @@ export interface StopBoard {
   fetchedAt: number;
 }
 
+/** Срез живых данных города (публикуется CI и читается вебом). */
 export interface CitySnapshot {
   city: CityId;
   mode: DataMode;
   fetchedAt: number;
+  routes: Route[];
   vehicles: Vehicle[];
-  /** Источник сообщил, но данных нет (например, ночь) */
+  /** Источник сообщил, но машин нет (например, ночь) */
   empty?: boolean;
   message?: string;
 }

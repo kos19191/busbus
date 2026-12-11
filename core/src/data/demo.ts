@@ -1,111 +1,80 @@
-import { indexPolyline, pointAt, bearingAt, haversine } from '../transport/geo';
+import catalog from '../data/krsk-routes.json';
 import { hhmmToMinutes } from '../transport/provider';
 import type { TransitProvider } from '../transport/provider';
-import type { Arrival, CityId, Route, Stop, StopBoard, StopBoardEntry, TransportKind, Vehicle } from '../transport/types';
-import { CITIES } from '../transport/types';
-import { demoLinesFor, type DemoLine } from './demo-lines';
+import type { Arrival, Route, RouteStop, Stop, StopBoard, StopBoardEntry, TransportKind, Vehicle } from '../transport/types';
+import { krkKindOf } from '../transport/krsk';
 
 /**
- * Демонстрационный источник: полностью автономен, без сети.
- * Машины двигаются по реалистичным линиям маршрутов с остановками и прогнозами.
- * Это позволяет показать интерфейс и проверить логику, даже если официальный
- * источник недоступен (ночь, блокировка, сбой).
+ * Демо-режим: симуляция машин и прогнозов на настоящих маршрутах Красноярска.
+ *
+ * Работает офлайн и повторяет форму живых данных: у машины есть направление,
+ * номер остановки, к которой она подъезжает, и «менее N метров» — ровно то,
+ * что показывает официальный портал. Список остановок берётся из каталога,
+ * поэтому в демо и в онлайне одинаковые экраны.
  */
+
+interface DemoRoute {
+  route: Route;
+  stopsA: RouteStop[];
+  stopsB: RouteStop[];
+  /** Сколько машин на линии */
+  count: number;
+}
 
 interface SimVehicle {
   id: string;
-  line: DemoLine;
-  route: Route;
-  /** Позиция вдоль линии, м */
-  along: number;
-  speedMps: number;
-  dir: 1 | -1;
-  /** Остановка, у которой стоим (для выдержки) */
-  dwellUntil?: number;
+  demo: DemoRoute;
+  direction: 'A' | 'B';
+  /** Позиция по направлению A в «остановочных единицах»: 0 … N-1 */
+  pos: number;
+  speed: number;
   label: string;
-  kind: TransportKind;
+  model: string;
+  /** До какой метки (мс) стоим на остановке */
+  dwellUntil?: number;
 }
 
-const STOP_DWELL_MS = 12000;
+const MODELS: Record<TransportKind, string[]> = {
+  bus: ['ЛиАЗ-5292', 'МАЗ-206', 'НефАЗ-5299', 'Volgabus-5270', 'ПАЗ-320435'],
+  trolley: ['АКСМ-321', 'СВаровски Тролза-5265', 'ТролЗа-5275'],
+  tram: ['КТМ-5М3', 'ЛМ-99АЭ', '71-605'],
+  electro: ['КАМАЗ-6282'],
+};
 
-function lineRoute(line: DemoLine): Route {
-  return {
-    id: `${line.kind}:${line.number}`,
-    city: line.city,
-    kind: line.kind,
-    number: line.number,
-    sourceId: line.number,
-    from: line.from,
-    to: line.to,
-  };
-}
+const STOP_DWELL_MS = 9000;
 
 export class DemoProvider implements TransitProvider {
-  readonly id: string;
-  readonly city: CityId;
+  readonly id = 'krsk-demo';
+  readonly city = 'krsk' as const;
   readonly mode = 'demo' as const;
-  readonly label = 'демо-режим';
-  private lines: DemoLine[];
+  readonly label = 'демо-режим · Красноярск';
+  private demos: DemoRoute[];
   private sim: SimVehicle[] = [];
   private lastTick = Date.now();
-  private idx = new Map<string, ReturnType<typeof indexPolyline>>();
 
-  constructor(city: CityId, private seed = 1) {
-    this.city = city;
-    this.id = `${city}-demo`;
-    this.lines = demoLinesFor(city);
+  constructor() {
+    this.demos = buildDemos();
     this.reset();
   }
 
   reset(): void {
-    this.idx.clear();
     this.sim = [];
     let n = 0;
-    for (const line of this.lines) {
-      const count = line.kind === 'tram' ? 3 : 4;
-      for (let i = 0; i < count; i++) {
+    for (const demo of this.demos) {
+      for (let i = 0; i < demo.count; i++) {
         n++;
         this.sim.push({
-          id: `${this.city}-demo-${n}`,
-          line,
-          route: lineRoute(line),
-          along: 0,
-          speedMps: 0,
-          dir: i % 2 === 0 ? 1 : -1,
-          label: `№ ${100 + n}`,
-          kind: line.kind,
+          id: `demo-${n}`,
+          demo,
+          direction: n % 4 === 0 ? 'B' : 'A',
+          pos: ((i + 0.5) / demo.count) * (demo.stopsA.length - 1),
+          speed: 0.012 + (i % 3) * 0.004,
+          label: String(100 + n),
+          model: MODELS[demo.route.kind][n % MODELS[demo.route.kind].length],
         });
       }
     }
-    this.idx.clear();
-    for (const line of this.lines) this.index(line);
-    // равномерно расставить машины по линии
-    const perLine = new Map<string, SimVehicle[]>();
-    for (const v of this.sim) {
-      const key = v.line.number + v.line.kind;
-      perLine.set(key, [...(perLine.get(key) ?? []), v]);
-    }
-    for (const [, list] of perLine) {
-      const line = list[0].line;
-      const idx = this.index(line);
-      list.forEach((v, i) => {
-        const frac = (i + 0.5) / list.length;
-        v.along = idx.total * (v.dir === 1 ? frac : 1 - frac);
-        v.speedMps = 7 + (i % 3);
-        v.dwellUntil = undefined;
-      });
-    }
     this.lastTick = Date.now();
-  }
-
-  private index(line: DemoLine) {
-    const key = `${line.kind}:${line.number}`;
-    let idx = this.idx.get(key);
-    if (!idx) {
-      idx = indexPolyline(line.points);
-      this.idx.set(key, idx);
-    }
-    return idx;
   }
 
   private tick(): void {
@@ -115,152 +84,209 @@ export class DemoProvider implements TransitProvider {
     for (const v of this.sim) {
       if (v.dwellUntil && now < v.dwellUntil) continue;
       v.dwellUntil = undefined;
-      const idx = this.index(v.line);
-      v.along += v.speedMps * dt * v.dir;
-      // разворот на конечных
-      if (v.along >= idx.total) {
-        v.along = idx.total;
-        v.dir = -1;
+      const len = v.direction === 'A' ? v.demo.stopsA.length : v.demo.stopsB.length;
+      if (len < 2) continue;
+      v.pos += v.speed * dt;
+      if (v.pos >= len - 1) {
+        // конечная: разворот на обратное направление и выдержка
+        v.pos = 0;
+        v.direction = v.direction === 'A' ? 'B' : 'A';
         v.dwellUntil = now + STOP_DWELL_MS;
-      } else if (v.along <= 0) {
-        v.along = 0;
-        v.dir = 1;
-        v.dwellUntil = now + STOP_DWELL_MS;
+        continue;
       }
       // выдержка на остановках
-      for (const stop of v.line.stops) {
-        const stopAlong = stop.t * idx.total;
-        if (Math.abs(stopAlong - v.along) < 25 && !v.dwellUntil) {
-          v.dwellUntil = now + STOP_DWELL_MS * 0.7;
-          v.along = stopAlong;
-        }
+      if (Math.abs(v.pos - Math.round(v.pos)) < 0.03 && !v.dwellUntil) {
+        v.pos = Math.round(v.pos);
+        v.dwellUntil = now + STOP_DWELL_MS * 0.6;
       }
     }
   }
 
+  private cityMinutes(): number {
+    const now = new Date();
+    return now.getHours() * 60 + now.getMinutes();
+  }
+
   async routes(): Promise<Route[]> {
-    return this.lines.map(lineRoute);
+    return this.demos.map((d) => d.route);
+  }
+
+  async routeStops(route: Route): Promise<RouteStop[]> {
+    const demo = this.demoOf(route);
+    return demo ? demo.stopsA : [];
   }
 
   async vehicles(route: Route): Promise<Vehicle[]> {
     this.tick();
-    const line = this.lines.find((l) => l.number === route.number && l.kind === route.kind) ?? this.lines[0];
-    if (!line) return [];
-    const idx = this.index(line);
+    const demo = this.demoOf(route);
+    if (!demo) return [];
     const nowMin = this.cityMinutes();
     return this.sim
-      .filter((v) => v.line === line)
-      .map((v) => {
-        const point = pointAt(idx, v.along);
-        const brg = bearingAt(idx, v.along) + (v.dir === -1 ? 180 : 0);
-        const upcoming = this.upcoming(line, idx.total, v.along, v.dir, nowMin).slice(0, 4);
-        return {
-          id: v.id,
-          routeId: route.id,
-          routeNumber: line.number,
-          kind: line.kind,
-          lat: point[0],
-          lon: point[1],
-          bearing: (brg + 360) % 360,
-          speedKmh: Math.round(v.speedMps * 3.6),
-          updatedAt: Date.now(),
-          label: v.label,
-          status: v.dwellUntil && v.dwellUntil > Date.now() ? 'посадка' : undefined,
-          upcoming,
-          direction: v.dir === 1 ? 'A' : 'B',
-        } satisfies Vehicle;
-      });
+      .filter((v) => v.demo === demo)
+      .map((v) => this.toVehicle(v, route, nowMin));
   }
 
-  private upcoming(line: DemoLine, total: number, along: number, dir: 1 | -1, nowMin: number): Arrival[] {
-    const out: Arrival[] = [];
-    for (const stop of line.stops) {
-      const stopAlong = stop.t * total;
-      const delta = dir === 1 ? stopAlong - along : along - stopAlong;
-      if (delta > 40) {
-        // delta — это метры вдоль линии (indexPolyline считает в метрах)
-        const meters = delta;
-        const minutes = Math.max(1, Math.round(meters / 1000 / 0.35)); // ~21 км/ч с остановками
-        const target = nowMin + minutes;
-        out.push({
-          stop: stop.name,
-          meters: Math.round(meters),
-          minutes,
-          time: `${String(Math.floor(target / 60) % 24).padStart(2, '0')}:${String(target % 60).padStart(2, '0')}`,
-        });
-      }
-      if (out.length >= 5) break;
+  private toVehicle(v: SimVehicle, route: Route, nowMin: number): Vehicle {
+    const list = v.direction === 'A' ? v.demo.stopsA : v.demo.stopsB;
+    const nextIndex = Math.min(list.length, Math.floor(v.pos) + 1);
+    const meters = Math.round((1 - (v.pos - Math.floor(v.pos))) * 400) + 30;
+    const upcoming: Arrival[] = [];
+    for (let i = 0; i < 4 && nextIndex + i < list.length; i++) {
+      const metersToStop = meters + i * 420;
+      const minutes = Math.max(1, Math.round(metersToStop / 1000 / 0.32));
+      const target = nowMin + minutes;
+      upcoming.push({
+        stop: list[nextIndex + i].name,
+        meters: metersToStop,
+        minutes,
+        time: `${String(Math.floor(target / 60) % 24).padStart(2, '0')}:${String(target % 60).padStart(2, '0')}`,
+      });
     }
-    return out;
+    return {
+      id: v.id,
+      routeId: route.id,
+      routeNumber: route.number,
+      kind: route.kind,
+      direction: v.direction,
+      stopIndex: nextIndex,
+      meters,
+      note: `менее ${meters} метров до «${list[Math.min(nextIndex, list.length - 1)]?.name ?? ''}»`,
+      label: v.label,
+      model: v.model,
+      upcoming,
+    };
   }
 
   async stops(query?: string): Promise<Stop[]> {
-    const seen = new Map<string, Stop>();
-    for (const line of this.lines) {
-      for (const stop of line.stops) {
-        if (query && !stop.name.toLowerCase().includes(query.toLowerCase())) continue;
-        const key = stop.name;
-        if (!seen.has(key)) {
-          const idx = this.index(line);
-          const p = pointAt(idx, stop.t * idx.total);
-          seen.set(key, { id: `${this.city}:demo:${key}`, name: stop.name, lat: p[0], lon: p[1] });
-        }
-      }
-    }
-    return [...seen.values()];
+    const q = (query ?? '').trim().toLowerCase();
+    return [...stopsIndex().values()]
+      .filter((s) => !q || s.name.toLowerCase().includes(q))
+      .map((s) => ({ ...s, routes: [...s.routes] }));
   }
 
   async stopBoard(stop: Stop): Promise<StopBoard> {
     this.tick();
     const entries: StopBoardEntry[] = [];
     const nowMin = this.cityMinutes();
-    const body = stop.name.toLowerCase();
-    for (const line of this.lines) {
-      const lineStop = line.stops.find((s) => s.name.toLowerCase() === body);
-      if (!lineStop) continue;
-      const idx = this.index(line);
-      const stopAlong = lineStop.t * idx.total;
-      for (const v of this.sim.filter((x) => x.line === line)) {
-        let delta = v.dir === 1 ? stopAlong - v.along : v.along - stopAlong;
-        // остановка уже позади — машина вернётся на неё после разворота на конечной:
-        // путь до конца линии + путь от начала линии до остановки на обратном ходе
-        if (delta < 0) delta = idx.total - v.along + (idx.total - stopAlong);
-        if (delta < 0) continue;
-        const minutes = Math.max(0, Math.round(delta / 1000 / 0.35));
-        const target = nowMin + minutes;
-        entries.push({
-          routeNumber: line.number,
-          kind: line.kind,
-          minutes,
-          time: `${String(Math.floor(target / 60) % 24).padStart(2, '0')}:${String(target % 60).padStart(2, '0')}`,
-        });
+    const name = stop.name;
+    for (const demo of this.demos) {
+      for (const dir of ['A', 'B'] as const) {
+        const list = dir === 'A' ? demo.stopsA : demo.stopsB;
+        const index = list.findIndex((s) => s.name === name);
+        if (index < 0) continue;
+        for (const v of this.sim.filter((x) => x.demo === demo && x.direction === dir)) {
+          let delta = index - v.pos;
+          if (delta < 0) delta = list.length - 1 - v.pos + index;
+          const minutes = Math.max(0, Math.round((delta * 0.45) / 0.32));
+          const target = nowMin + minutes;
+          entries.push({
+            routeId: demo.route.id,
+            routeNumber: demo.route.number,
+            kind: demo.route.kind,
+            minutes,
+            time: `${String(Math.floor(target / 60) % 24).padStart(2, '0')}:${String(target % 60).padStart(2, '0')}`,
+            direction: list[list.length - 1]?.name,
+          });
+        }
       }
     }
     if (!entries.length) {
-      // на этой остановке ещё нет машин в демо-симуляции — покажем маршруты линии,
-      // чтобы экран не выглядел «пустым» и было понятно, что тут ходит
-      for (const line of this.lines) {
-        if (line.stops.some((s2) => s2.name.toLowerCase() === body)) {
-          entries.push({ routeNumber: line.number, kind: line.kind, minutes: 0, label: 'по расписанию' } as StopBoardEntry);
+      // на остановке ещё нет машин — покажем, какие маршруты тут ходят
+      for (const demo of this.demos) {
+        if (demo.stopsA.some((s) => s.name === name) || demo.stopsB.some((s) => s.name === name)) {
+          entries.push({
+            routeId: demo.route.id,
+            routeNumber: demo.route.number,
+            kind: demo.route.kind,
+            minutes: 0,
+            direction: demo.route.to,
+          });
         }
       }
     }
     entries.sort((a, b) => a.minutes - b.minutes);
-    return { stopId: stop.id, stopName: stop.name, entries: entries.slice(0, 12), fetchedAt: Date.now() };
+    return { stopId: stop.id, stopName: stop.name, entries: entries.slice(0, 16), fetchedAt: Date.now() };
   }
 
-  private cityMinutes(): number {
-    const cfg = CITIES[this.city];
-    const now = new Date();
-    const utc = now.getTime() + now.getTimezoneOffset() * 60_000;
-    const local = new Date(utc + cfg.utcOffsetMinutes * 60_000);
-    return local.getHours() * 60 + local.getMinutes();
+  /** Остановки города — один раз строится по каталогу. */
+  private demoOf(route: Route): DemoRoute | undefined {
+    return this.demos.find((d) => d.route.id === route.id);
   }
 }
 
-/** Расстояние между машиной и остановкой — используется в UI */
-export function distanceTo(v: Vehicle, lat: number, lon: number): number {
-  return haversine(v.lat, v.lon, lat, lon);
+let cachedIndex: Map<string, { id: string; name: string; routes: string[] }> | null = null;
+
+function stopsIndex(): Map<string, { id: string; name: string; routes: string[] }> {
+  if (cachedIndex) return cachedIndex;
+  const map = new Map<string, { id: string; name: string; routes: string[] }>();
+  const cat = catalog as unknown as {
+    routes: { kind: TransportKind; number: string; stops: Record<string, { name: string }[]> }[];
+  };
+  for (const entry of cat.routes) {
+    const routeId = `${entry.kind}:${entry.number}`;
+    for (const list of Object.values(entry.stops)) {
+      for (const stop of list) {
+        const name = stop.name.trim();
+        if (!name) continue;
+        let hit = map.get(name);
+        if (!hit) {
+          hit = { id: `stop:${name}`, name, routes: [] };
+          map.set(name, hit);
+        }
+        if (!hit.routes.includes(routeId)) hit.routes.push(routeId);
+      }
+    }
+  }
+  cachedIndex = map;
+  return map;
 }
 
-export { hhmmToMinutes };
+/** Маршруты, которые показываем в демо: по несколько машин на вид транспорта. */
+const DEMO_ROUTES: { kind: TransportKind; number: string; count: number }[] = [
+  { kind: 'bus', number: '85', count: 5 },
+  { kind: 'bus', number: '2', count: 4 },
+  { kind: 'bus', number: '63', count: 3 },
+  { kind: 'trolley', number: '4т', count: 4 },
+  { kind: 'trolley', number: '6т', count: 3 },
+  { kind: 'tram', number: '6тр', count: 4 },
+  { kind: 'tram', number: '4тр', count: 3 },
+  { kind: 'electro', number: '1э', count: 2 },
+];
+
+function buildDemos(): DemoRoute[] {
+  const cat = catalog as unknown as {
+    routes: {
+      kind: TransportKind;
+      number: string;
+      directions: Record<string, { first?: string; last?: string }>;
+      stops: Record<string, { name: string; regnum?: number }[]>;
+    }[];
+  };
+  const out: DemoRoute[] = [];
+  for (const want of DEMO_ROUTES) {
+    const entry = cat.routes.find((r) => r.kind === want.kind && r.number === want.number);
+    if (!entry) continue;
+    const dirs = Object.keys(entry.stops);
+    const a = entry.stops[dirs[0]] ?? [];
+    const b = entry.stops[dirs[1] ?? dirs[0]] ?? a;
+    if (a.length < 2) continue;
+    out.push({
+      route: {
+        id: `${entry.kind}:${entry.number}`,
+        city: 'krsk',
+        kind: entry.kind,
+        number: entry.number,
+        sourceId: entry.number,
+        from: entry.directions.A?.first || a[0]?.name,
+        to: entry.directions.A?.last || a[a.length - 1]?.name,
+        stopsCount: a.length,
+      },
+      stopsA: a.map((s) => ({ name: s.name, regnum: s.regnum })),
+      stopsB: b.map((s) => ({ name: s.name, regnum: s.regnum })),
+      count: want.count,
+    });
+  }
+  return out;
+}
+
+export { hhmmToMinutes, krkKindOf };

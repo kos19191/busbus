@@ -1,11 +1,11 @@
-import type { Arrival, CityId, DataMode, Route, Stop, StopBoard, TransportKind, Vehicle } from './types';
+import type { Arrival, CityId, DataMode, Route, RouteStop, Stop, StopBoard, TransportKind, Vehicle } from './types';
 
 /**
- * Интерфейс источника данных. Реализации: NskLive, KrskLive, DemoProvider.
- * Все методы возвращают уже нормализованные модели — UI ничего не знает о специфике источника.
+ * Интерфейс источника данных. Реализации: KrskProvider (живой), SnapshotProvider
+ * (срез для веба) и DemoProvider (симуляция). UI ничего не знает о специфике источника.
  */
 export interface TransitProvider {
-  /** Идентификатор: nsk-live, krsk-live, nsk-demo… */
+  /** Идентификатор: krsk-live, krsk-snapshot, krsk-demo */
   readonly id: string;
   readonly city: CityId;
   readonly mode: DataMode;
@@ -13,20 +13,17 @@ export interface TransitProvider {
   /** Список маршрутов города (кэшируется вызывающей стороной) */
   routes(): Promise<Route[]>;
 
-  /** Положение машин на маршруте (± направление в источнике) */
-  vehicles(route: Route, direction?: string): Promise<Vehicle[]>;
+  /** Машины на маршруте */
+  vehicles(route: Route): Promise<Vehicle[]>;
 
-  /** Пакетный запрос по нескольким маршрутам (если источник умеет) */
-  vehiclesMany?(routes: Route[], direction?: string): Promise<Vehicle[]>;
+  /** Остановки маршрута по порядку (для схемы линии) */
+  routeStops(route: Route): Promise<RouteStop[]>;
 
   /** Прогноз прибытия на остановку (если провайдер умеет) */
   stopBoard?(stop: Stop): Promise<StopBoard>;
 
-  /** Остановки города/маршрута, если источник их отдаёт */
+  /** Остановки города */
   stops?(query?: string): Promise<Stop[]>;
-
-  /** Линия маршрута по улицам (геометрия + остановки), если источник умеет */
-  trace?(route: Route): Promise<{ points: [number, number][]; stops: Stop[] }>;
 
   /** Человекопонятная подпись источника для UI */
   readonly label: string;
@@ -36,8 +33,6 @@ export interface ProviderOptions {
   /** Лимит времени на запрос, мс */
   timeoutMs?: number;
 }
-
-export type ProviderFactory = (city: CityId, mode: DataMode) => TransitProvider;
 
 /** Утилита: разбор «чч:мм» в минуты от полуночи */
 export function hhmmToMinutes(s: string): number | undefined {
@@ -54,40 +49,8 @@ export function minutesUntil(nowMinutes: number, target: number): number {
   return d;
 }
 
-export function kindFromNskType(type: number): TransportKind {
-  switch (type) {
-    case 1:
-      return 'trolley';
-    case 2:
-      return 'tram';
-    case 7:
-      return 'minibus';
-    case 0:
-    default:
-      return 'bus';
-  }
-}
-
-export function nskTypeFromKind(kind: TransportKind): number {
-  switch (kind) {
-    case 'trolley':
-      return 1;
-    case 'tram':
-      return 2;
-    case 'minibus':
-      return 7;
-    case 'bus':
-    default:
-      return 0;
-  }
-}
-
-export function normRouteNumber(s: string): string {
-  return s.trim().replace(/^0+(?=\d)/, '').toUpperCase();
-}
-
 export function sortRoutes(routes: Route[]): Route[] {
-  const order: TransportKind[] = ['tram', 'trolley', 'bus', 'minibus', 'electro'];
+  const order: TransportKind[] = ['tram', 'trolley', 'bus', 'electro'];
   return [...routes].sort((a, b) => {
     const ka = order.indexOf(a.kind);
     const kb = order.indexOf(b.kind);

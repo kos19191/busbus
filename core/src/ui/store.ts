@@ -1,40 +1,24 @@
-import type { CityId, DataMode, Route, Stop, TransportKind, Vehicle } from '../transport/types';
+import type { DataMode, Route, TransportKind } from '../transport/types';
 import { safeLocalGet, safeLocalSet } from './dom';
 
 export interface Settings {
-  city: CityId;
   mode: DataMode;
   theme: 'dark' | 'light' | 'auto';
-  units: 'metric';
   proxyEnabled: boolean;
   proxyTemplate: string;
-  showHeat: boolean;
-  showStops: boolean;
-  followVehicle: boolean;
   favorites: string[];
   recent: string[];
   showDemoNotice: boolean;
 }
 
-const KEY = 'busbus.settings.v1';
-
-function defaultMode(): DataMode {
-  // В APK есть нативный HTTP-мост, поэтому живой режим там основной.
-  const hasBridge = typeof (globalThis as unknown as { BusBusAndroid?: unknown }).BusBusAndroid !== 'undefined';
-  return hasBridge ? 'live' : 'demo';
-}
+const KEY = 'busbus.settings.v2';
 
 const DEFAULTS: Settings = {
-  city: 'nsk',
-  mode: defaultMode(),
+  mode: 'live',
   theme: 'dark',
-  units: 'metric',
   proxyEnabled: false,
   proxyTemplate: 'https://api.allorigins.win/raw?url={url}',
-  showHeat: false,
-  showStops: false,
-  followVehicle: true,
-  favorites: [],
+  favorites: ['bus:85'],
   recent: [],
   showDemoNotice: true,
 };
@@ -47,7 +31,6 @@ export class Store {
 
   constructor() {
     this.state = { ...DEFAULTS, ...this.read() };
-    // миграция демо-настроек
     if (!this.state.proxyTemplate) this.state.proxyTemplate = DEFAULTS.proxyTemplate;
   }
 
@@ -92,20 +75,14 @@ export interface SelectionState {
   route: Route | null;
   kindFilter: TransportKind | 'all';
   query: string;
-  vehicles: Vehicle[];
-  selectedVehicleId: string | null;
   status: 'idle' | 'loading' | 'ok' | 'error' | 'empty';
   error?: string;
   lastUpdate?: number;
-  stop: Stop | null;
 }
 
 export const emptySelection: SelectionState = {
   route: null,
   kindFilter: 'all',
   query: '',
-  vehicles: [],
-  selectedVehicleId: null,
   status: 'idle',
-  stop: null,
 };

@@ -1,0 +1,41 @@
+name: krsk-catalog
+
+# Обновляет офлайн-справочник остановок Красноярска (core/src/data/krsk-routes.json):
+# портал не отдаёт список остановок отдельным запросом, поэтому порядок остановок
+# всех маршрутов собирается заранее и вшивается в приложение.
+on:
+  schedule:
+    - cron: '0 3 1 * *' # раз в месяц
+  workflow_dispatch:
+  push:
+    branches: [arena/e840c013-busbus]
+    paths:
+      - 'scripts/krsk-catalog.mjs'
+      - '.github/workflows/krsk-catalog.yml'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: krsk-catalog
+  cancel-in-progress: true
+
+jobs:
+  catalog:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Build catalog
+        run: node scripts/krsk-catalog.mjs
+      - name: Commit catalog
+        run: |
+          git config user.name "Arena Agent"
+          git config user.email "agent@arena.ai"
+          test -s core/src/data/krsk-routes.json || { echo "каталог пуст"; exit 1; }
+          node -e "const c=require('./core/src/data/krsk-routes.json'); if(c.routes.length<60) { console.error('маршрутов мало:', c.routes.length); process.exit(1) }"
+          git add core/src/data/krsk-routes.json
+          git commit -m "data: каталог остановок Красноярска $(date -u +%F)" || exit 0
+          git push origin HEAD:refs/heads/arena/e840c013-busbus
