@@ -65,7 +65,7 @@ cd apk && gradle assembleDebug   # APK (нужен Android SDK)
 ## Android-приложение
 
 **Готовый APK:** [последний релиз](https://github.com/kos19191/busbus/releases/latest)
-(`busbus-<версия>.apk`, ~0,4 МБ). Требуется Android 6.0+.
+(`busbus-<версия>.apk`, ~1,6 МБ). Требуется Android 6.0+.
 
 Сборка APK — в GitHub Actions:
 
