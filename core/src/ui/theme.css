@@ -985,6 +985,16 @@ a {
   gap: 10px;
   align-items: flex-start;
   margin-bottom: 10px;
+  padding: 11px 12px;
+}
+
+.note-card .row__title {
+  font-size: 14px;
+}
+
+.note-card .card__hint {
+  font-size: 12.5px;
+  line-height: 1.4;
 }
 
 .note-card__icon {

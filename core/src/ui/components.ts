@@ -133,14 +133,12 @@ export function lineView(opts: LineViewOptions): HTMLElement {
     ),
   );
 
-  if (directionCount > 1) {
+  if (directionCount > 1 && vehicles.length) {
     root.append(
       h(
         'div',
         { class: 'line__meta' },
-        vehicles.length
-          ? `${vehicles.length} ${plural(vehicles.length, 'машина', 'машины', 'машин')} на этом направлении`
-          : 'Машин на этом направлении сейчас нет',
+        `${vehicles.length} ${plural(vehicles.length, 'машина', 'машины', 'машин')} на этом направлении`,
       ),
     );
   }
