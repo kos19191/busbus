@@ -51,6 +51,21 @@ export function kindChips(
   return h('div', { class: 'chip-row' }, ...chips);
 }
 
+/** Короткая плашка-пояснение над схемой линии. */
+export function noteCard(icon: string, title: string, hint?: string): HTMLElement {
+  return h(
+    'div',
+    { class: 'card note-card' },
+    h('div', { class: 'note-card__icon' }, icon),
+    h(
+      'div',
+      { class: 'row__grow' },
+      h('div', { class: 'row__title' }, title),
+      hint ? h('div', { class: 'card__hint' }, hint) : null,
+    ),
+  );
+}
+
 export function emptyState(icon: string, title: string, hint?: string): HTMLElement {
   return h(
     'div',
@@ -242,9 +257,9 @@ export function vehicleCard(v: Vehicle, stopName: string | undefined, onClickSto
   );
 }
 
-export function stopBoardView(board: StopBoard, onRoute?: (routeId: string) => void): HTMLElement {
+export function stopBoardView(board: StopBoard, onRoute?: (routeId: string) => void, hint?: string): HTMLElement {
   if (!board.entries.length) {
-    return emptyState('🕓', 'Пока нет прогнозов', 'Источник не отдал табло — возможно, сейчас ночь или маршрут не ходит');
+    return emptyState('🕓', 'Пока нет прогнозов', hint ?? 'Прогнозы появляются с первыми машинами — обычно к 5–6 утра');
   }
   return h(
     'div',

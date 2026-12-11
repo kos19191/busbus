@@ -979,3 +979,15 @@ a {
   padding: 10px 6px;
   border-bottom: 1px solid var(--line);
 }
+
+.note-card {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  margin-bottom: 10px;
+}
+
+.note-card__icon {
+  font-size: 20px;
+  line-height: 1.2;
+}

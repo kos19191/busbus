@@ -12,6 +12,7 @@ import {
   emptyState,
   kindChips,
   lineView,
+  noteCard,
   routeTile,
   stopBoardView,
   stopRow,
@@ -412,6 +413,20 @@ export class BusApp {
     }
 
     const dirVehicles = this.vehicles.filter((v) => v.direction === this.direction || (v.atEndstop && this.direction === 'A'));
+    if (this.vehiclesStatus === 'ok' && !dirVehicles.length) {
+      const demo = this.store.get().mode === 'demo';
+      body.append(
+        noteCard(
+          '🌙',
+          demo ? 'Машины ещё не выехали' : 'Машин на этом направлении сейчас нет',
+          demo
+            ? 'Подождите пару секунд — симуляция расставит машины по линии.'
+            : this.staleSince
+              ? 'Штатно портал фиксирует машины с началом движения — обычно с 5–6 утра. Остановки и маршруты доступны всегда.'
+              : 'Так бывает ночью или когда маршрут не обслуживается.',
+        ),
+      );
+    }
     if (this.stopsLoading && !this.stops.length) {
       body.append(h('div', { class: 'skeleton', style: { margin: '10px 4px' } }), h('div', { class: 'skeleton', style: { margin: '10px 4px', width: '70%' } }));
     } else {
@@ -441,20 +456,6 @@ export class BusApp {
           dirTo: lastStopName(route.id, 'A') ?? route.to ?? '',
           dirFrom: lastStopName(route.id, 'B') ?? route.from ?? '',
         }),
-      );
-    }
-
-    if (this.vehiclesStatus === 'ok' && !this.vehicles.length) {
-      body.append(
-        emptyState(
-          '🌙',
-          this.staleSince ? 'На момент среза машин не было' : 'Машин на маршруте сейчас нет',
-          this.store.get().mode === 'demo'
-            ? 'Подождите пару секунд — симуляция расставит машины'
-            : this.staleSince
-              ? 'Портал фиксирует машины только с началом движения — обычно с 5–6 утра. Остановки и маршруты доступны всегда.'
-              : 'Так бывает ночью или когда маршрут не обслуживается. Маршрут появится, когда выйдет первая машина.',
-        ),
       );
     }
 
@@ -560,7 +561,9 @@ export class BusApp {
           this.board = null;
           void this.selectRoute(route);
         }
-      }));
+      }, this.store.get().mode === 'demo'
+        ? 'На этой остановке пока нет машин в симуляции — ниже маршруты, которые через неё ходят.'
+        : 'Прогнозы появляются с первыми машинами — обычно к 5–6 утра. Ниже — маршруты через остановку.'));
     }
     if (routesHere.length) {
       body.append(h('div', { class: 'section-title' }, 'Маршруты через остановку'));
