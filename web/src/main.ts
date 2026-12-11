@@ -1,18 +1,14 @@
-import 'leaflet/dist/leaflet.css';
 import '../../core/src/ui/theme.css';
 import { BusApp } from '../../core/src/ui/app';
 import { h } from '../../core/src/ui/dom';
 import { installAndroidBridge } from '../../core/src/transport/http';
 
-// Внутри APK включаем нативный HTTP-мост — тогда живые данные работают без прокси.
+// Внутри APK включаем нативный HTTP-мост — тогда живые данные идут от портала напрямую.
 const isAndroidApp = installAndroidBridge();
 
 const root = document.getElementById('root');
 if (!root) throw new Error('Нет #root');
 
-// Город можно задать ссылкой (?city=krsk) — удобно для шорткатов PWA
-const params = new URLSearchParams(location.search);
-const cityParam = params.get('city');
 const app = new BusApp({
   version: `v${__APP_VERSION__}`,
   platform: isAndroidApp ? 'android' : 'web',
@@ -27,7 +23,7 @@ const app = new BusApp({
             h(
               'div',
               { class: 'card__hint', style: { marginTop: '6px' } },
-              'В APK живые данные идут напрямую от источника и обновляются каждые 12 секунд. Веб-версия читает срез данных, который собирается каждые 10 минут.',
+              'В APK данные идут напрямую от портала и обновляются каждые 15 секунд. Веб-версия читает срез, который собирается раз в 10 минут.',
             ),
             h(
               'div',
@@ -37,12 +33,6 @@ const app = new BusApp({
           ),
         ],
 });
-
-if (cityParam === 'krsk' || cityParam === 'nsk') app.setCityFromUrl(cityParam);
-if (isAndroidApp) {
-  // Диагностика моста: результат последнего нативного запроса виден в настройках
-  (window as unknown as { __busbusBridge?: unknown }).__busbusBridge = true;
-}
 
 app.mount(root);
 

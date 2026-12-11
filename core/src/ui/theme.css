@@ -1,5 +1,3 @@
-@import './sheet.css';
-
 /* BusBus — общая тема. Без внешних зависимостей и шрифтов. */
 :root {
   --bg: #0e1116;
@@ -96,19 +94,56 @@ a {
   background: var(--bg);
 }
 
-.app__map {
-  position: absolute;
-  inset: 0;
-  z-index: 0;
+/* Основная прокручиваемая область: список или схема линии */
+.sheet {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
 }
 
-.app__scrim {
-  position: absolute;
-  inset: 0;
-  z-index: 0;
-  background: linear-gradient(180deg, rgba(0, 0, 0, 0.35) 0%, rgba(0, 0, 0, 0) 35%, rgba(0, 0, 0, 0) 70%, rgba(0, 0, 0, 0.25) 100%);
-  pointer-events: none;
+.sheet__head {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 4px 16px 8px;
 }
+
+.sheet__title {
+  font-size: 18px;
+  font-weight: 700;
+  margin: 0;
+}
+
+.sheet__sub {
+  color: var(--muted);
+  font-size: 13px;
+  margin-top: 2px;
+}
+
+.sheet__body {
+  overflow-y: auto;
+  min-height: 0;
+  flex: 1 1 auto;
+  padding: 4px 12px calc(12px + var(--safe-bottom));
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+}
+
+.sheet__actions {
+  display: flex;
+  gap: 8px;
+  padding: 8px 4px 4px;
+}
+
+.sheet__foot {
+  padding: 12px 4px 0;
+  color: var(--muted-2);
+  font-size: 12px;
+}
+
 
 .topbar {
   position: relative;
@@ -238,81 +273,6 @@ a {
   font-size: 17px;
 }
 
-/* ---------- Нижняя панель ---------- */
-.sheet {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  z-index: 4;
-  background: var(--panel);
-  backdrop-filter: blur(18px);
-  border-radius: 22px 22px 0 0;
-  border-top: 1px solid var(--line);
-  box-shadow: var(--shadow);
-  padding: 8px 0 calc(8px + var(--safe-bottom));
-  max-height: 72vh;
-  display: flex;
-  flex-direction: column;
-  transition: transform 0.28s cubic-bezier(0.22, 0.61, 0.36, 1);
-  will-change: transform;
-}
-
-.sheet--compact {
-  border-radius: 18px 18px 0 0;
-}
-
-.sheet__grip {
-  width: 42px;
-  height: 4px;
-  margin: 4px auto 8px;
-  border-radius: 4px;
-  background: var(--line-strong);
-}
-
-.sheet__head {
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
-  padding: 0 16px 8px;
-}
-
-.sheet__title {
-  font-size: 18px;
-  font-weight: 700;
-  margin: 0;
-}
-
-.sheet__sub {
-  color: var(--muted);
-  font-size: 13px;
-  margin-top: 2px;
-}
-
-.sheet__body {
-  overflow-y: auto;
-  /* не даём телу распирать шторку: внутри списков оно скроллится само */
-  min-height: 0;
-  flex: 1 1 auto;
-  padding: 4px 12px 8px;
-  -webkit-overflow-scrolling: touch;
-  overscroll-behavior: contain;
-}
-
-/* на узком экране шторка может занять больше половины — так видно больше строк */
-@media (max-width: 759px) {
-  .sheet {
-    max-height: 78vh;
-  }
-}
-
-.sheet__actions {
-  display: flex;
-  gap: 8px;
-  padding: 8px 16px 4px;
-}
-
-/* ---------- Навигация ---------- */
 .tabbar {
   position: relative;
   z-index: 5;
@@ -345,116 +305,6 @@ a {
 }
 
 /* ---------- Маркеры на карте ---------- */
-.vehicle-marker {
-  display: flex;
-  align-items: center;
-  gap: 3px;
-  padding: 3px 7px 3px 4px;
-  border-radius: 999px;
-  background: var(--marker-bg, #ff7a1a);
-  color: #fff;
-  font-size: 12px;
-  font-weight: 800;
-  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.35);
-  border: 2px solid rgba(255, 255, 255, 0.85);
-  white-space: nowrap;
-  transform: translateZ(0);
-}
-
-.vehicle-marker--dim {
-  opacity: 0.55;
-}
-
-/* Мелкий масштаб: только точка с курсом, без номера — иначе город «зарастает» плашками */
-.vehicle-marker--compact {
-  width: 18px;
-  height: 18px;
-  padding: 0;
-  gap: 0;
-  justify-content: center;
-  border-width: 2px;
-  font-size: 0;
-}
-
-.vehicle-marker--compact .vehicle-marker__arrow {
-  font-size: 10px;
-}
-
-.vehicle-marker--compact span:not(.vehicle-marker__arrow) {
-  display: none;
-}
-
-.vehicle-marker__arrow {
-  display: inline-block;
-  font-size: 11px;
-  line-height: 1;
-  transform-origin: 50% 50%;
-}
-
-.vehicle-marker--selected {
-  outline: 3px solid var(--accent);
-  outline-offset: 1px;
-  z-index: 999;
-}
-
-.leaflet-marker-icon {
-  background: transparent;
-  border: 0;
-}
-
-.stop-marker {
-  width: 12px;
-  height: 12px;
-  border-radius: 50%;
-  background: #fff;
-  border: 3px solid var(--accent-2);
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.3);
-}
-
-/* ---------- Leaflet тюнинг ---------- */
-.leaflet-container {
-  background: #dfe6ee;
-  font-family: var(--font);
-}
-
-/* Ночной режим карты: инверсия тайлов OSM, как в «ночных» картах */
-:root[data-theme='dark'] .leaflet-tile-pane {
-  filter: invert(1) hue-rotate(180deg) brightness(0.92) contrast(0.92) saturate(0.75);
-}
-
-:root[data-theme='dark'] .leaflet-container {
-  background: #10151c;
-}
-
-.leaflet-control-attribution {
-  background: rgba(255, 255, 255, 0.75) !important;
-  color: #445 !important;
-  font-size: 9.5px !important;
-  border-radius: 6px 0 0 0;
-}
-
-.leaflet-control-attribution a {
-  color: #2563eb !important;
-}
-
-.leaflet-bar a {
-  background: var(--panel-solid) !important;
-  color: var(--text) !important;
-  border-color: var(--line) !important;
-}
-
-.leaflet-popup-content-wrapper,
-.leaflet-popup-tip {
-  background: var(--panel-solid);
-  color: var(--text);
-  box-shadow: var(--shadow);
-}
-
-.leaflet-popup-content {
-  margin: 12px 14px;
-}
-
-/* ---------- Карточки, списки ---------- */
 .card {
   background: var(--bg-soft);
   border: 1px solid var(--line);
@@ -861,22 +711,271 @@ a {
 }
 
 @media (min-width: 760px) {
-  :root {
-    --font: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  /* Широкий экран: контент по центру, как у сайтов-справочников */
+  .topbar,
+  .sheet__head,
+  .sheet__body,
+  .tabbar {
+    width: 100%;
+    max-width: 720px;
+    margin: 0 auto;
   }
 
-  .sheet {
-    left: 16px;
-    right: auto;
-    width: 440px;
-    bottom: 16px;
-    border-radius: 22px;
-    border: 1px solid var(--line);
-    max-height: calc(100vh - 140px);
-    padding-bottom: 8px;
+  .tabbar {
+    border-left: 1px solid var(--line);
+    border-right: 1px solid var(--line);
+    border-radius: 0;
   }
+}
 
-  .app__scrim {
-    background: none;
-  }
+/* ---------- Экран маршрута: схема линии ---------- */
+.searchbar--route {
+  gap: 8px;
+  padding: 7px 8px;
+}
+
+.searchbar__route-title {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.searchbar__route-kind {
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.searchbar__route-sub {
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.route-num {
+  font-size: 21px;
+  font-weight: 800;
+  line-height: 1;
+}
+
+.line {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 4px 0 0;
+}
+
+.line__directions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.line__dir {
+  min-height: 40px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  background: var(--bg-elev);
+  border: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 600;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.line__dir--active {
+  color: var(--text);
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  background: color-mix(in srgb, var(--accent) 10%, var(--bg-elev));
+}
+
+.line__meta {
+  color: var(--muted);
+  font-size: 12.5px;
+  padding: 0 4px;
+}
+
+.line__start {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 2px 0 2px 22px;
+}
+
+.line__stops {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+}
+
+.line__stop-row {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+}
+
+/* вертикальная линия маршрута */
+.line__stops::before {
+  content: '';
+  position: absolute;
+  left: 7px;
+  top: 16px;
+  bottom: 16px;
+  width: 3px;
+  border-radius: 3px;
+  background: var(--line-strong);
+}
+
+.line__stop {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+  padding: 6px 6px 6px 22px;
+  text-align: left;
+  border-radius: 10px;
+}
+
+.line__stop:active {
+  background: var(--bg-elev);
+}
+
+.line__dot {
+  position: absolute;
+  left: 2px;
+  top: 50%;
+  width: 13px;
+  height: 13px;
+  margin-top: -6.5px;
+  border-radius: 50%;
+  background: var(--bg);
+  border: 3px solid var(--muted-2);
+  z-index: 1;
+}
+
+.line__stop-name {
+  flex: 1;
+  min-width: 0;
+  font-size: 14px;
+  line-height: 1.3;
+}
+
+.line__eta {
+  color: var(--accent);
+  font-size: 12.5px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.line__vehicles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 2px 0 6px 22px;
+}
+
+/* Плашка машины между остановками */
+.veh {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 6px 10px 6px 7px;
+  border-radius: 11px;
+  background: color-mix(in srgb, var(--kind, var(--bus)) 16%, var(--bg-elev));
+  border: 1px solid color-mix(in srgb, var(--kind, var(--bus)) 45%, transparent);
+  color: var(--text);
+  font-size: 12.5px;
+  text-align: left;
+}
+
+.veh--active {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.veh--end {
+  opacity: 0.85;
+}
+
+.veh__icon {
+  font-size: 14px;
+}
+
+.veh__num {
+  font-weight: 800;
+  color: var(--kind, var(--bus));
+  white-space: nowrap;
+}
+
+.veh__dist {
+  color: var(--muted);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+.veh__model {
+  color: var(--muted-2);
+  font-size: 11.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Карточка машины */
+.veh-card {
+  background: var(--bg-elev);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 14px;
+}
+
+.veh-card__head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.veh-card__where {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--bg-soft);
+  border: 1px solid var(--line);
+  font-weight: 600;
+  text-align: left;
+}
+
+.veh-card__dist {
+  margin-left: auto;
+  color: var(--accent);
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.veh-card__next {
+  margin-top: 4px;
+}
+
+/* ---------- Кнопки-строки табло ---------- */
+
+.eta-line--btn {
+  width: 100%;
+  text-align: left;
+  padding: 10px 6px;
+  border-bottom: 1px solid var(--line);
 }

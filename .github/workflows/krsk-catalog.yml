@@ -39,3 +39,10 @@ jobs:
           git add core/src/data/krsk-routes.json
           git commit -m "data: каталог остановок Красноярска $(date -u +%F)" || exit 0
           git push origin HEAD:refs/heads/arena/e840c013-busbus
+
+      - name: Echo catalog summary
+        run: |
+          node -e "const c=require('./core/src/data/krsk-routes.json');
+          const by={}; for (const r of c.routes) by[r.kind]=(by[r.kind]||0)+1;
+          console.log('маршруты:', JSON.stringify(by), 'всего', c.routes.length);
+          for (const r of c.routes) console.log(r.kind, r.number, 'A', (r.stops.A||[]).length, 'B', (r.stops.B||[]).length);"

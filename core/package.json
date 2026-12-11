@@ -1,17 +1,12 @@
 {
   "name": "@busbus/core",
-  "version": "1.0.0",
+  "version": "1.3.0",
   "private": true,
-  "description": "UI- и транспортное ядро BusBus: карта, маршруты, табло, провайдеры данных. Используется и веб-версией, и Android-приложением.",
+  "description": "UI- и транспортное ядро BusBus: маршруты, схема остановок, табло, провайдеры данных Красноярска. Используется веб-версией и Android-приложением.",
   "scripts": {
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {
-    "@types/leaflet": "^1.9.23",
     "typescript": "^5.9.3"
-  },
-  "dependencies": {
-    "leaflet": "^1.9.4",
-    "leaflet.heat": "^0.2.0"
   }
 }

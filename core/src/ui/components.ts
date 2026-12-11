@@ -1,26 +1,29 @@
-import type { Route, Stop, StopBoard, TransportKind, Vehicle } from '../transport/types';
-import { KIND_COLOR, KIND_EMOJI, KIND_LABEL, KIND_LABEL_PLURAL } from '../transport/types';
-import { formatDistance, formatEta } from '../transport/geo';
-import { h, clear } from './dom';
+import type { Route, RouteStop, Stop, StopBoard, TransportKind, Vehicle } from '../transport/types';
+import { KIND_COLOR, KIND_LABEL, KIND_LABEL_PLURAL } from '../transport/types';
+import { formatEta } from '../transport/geo';
+import { h } from './dom';
 
 export function kindDot(kind: TransportKind): HTMLElement {
   return h('span', { class: 'kind-dot', style: { background: KIND_COLOR[kind] } });
 }
 
+/** Плитка маршрута в сетке списка маршрутов. */
 export function routeTile(route: Route, active: boolean, onClick: () => void): HTMLElement {
-  const ends = [route.from, route.to].filter(Boolean).join(' → ');
   return h(
     'button',
     { class: `route-tile${active ? ' route-tile--active' : ''}`, type: 'button', onClick },
-    h('span', { class: 'route-tile__num' }, route.number),
-    h('span', { class: 'route-tile__kind' }, kindDot(route.kind), KIND_LABEL[route.kind]),
-    ends ? h('span', { class: 'route-tile__ends' }, ends) : null,
+    h('span', { class: 'route-tile__num', style: { color: KIND_COLOR[route.kind] } }, route.number),
+    h('span', { class: 'route-tile__kind' }, KIND_LABEL[route.kind], route.stopsCount ? ` · ${route.stopsCount}` : ''),
   );
 }
 
-export function kindChips(active: TransportKind | 'all', counts: Partial<Record<TransportKind, number>>, onPick: (k: TransportKind | 'all') => void): HTMLElement {
+export function kindChips(
+  active: TransportKind | 'all',
+  counts: Partial<Record<TransportKind, number>>,
+  onPick: (k: TransportKind | 'all') => void,
+): HTMLElement {
   const chips: HTMLElement[] = [];
-  const all: TransportKind[] = ['bus', 'trolley', 'tram', 'minibus', 'electro'];
+  const all: TransportKind[] = ['bus', 'trolley', 'tram', 'electro'];
   const total = all.reduce((s, k) => s + (counts[k] ?? 0), 0);
   chips.push(
     h('button', { class: `chip${active === 'all' ? ' chip--active' : ''}`, type: 'button', onClick: () => onPick('all') }, `Все · ${total}`),
@@ -40,43 +43,6 @@ export function kindChips(active: TransportKind | 'all', counts: Partial<Record<
   return h('div', { class: 'chip-row' }, ...chips);
 }
 
-export function vehicleRow(v: Vehicle, onClick: () => void): HTMLElement {
-  const eta = v.upcoming?.find((a) => a.minutes !== undefined);
-  const left = eta
-    ? h('div', {}, h('div', { class: 'row__value' }, formatEta(eta.minutes ?? 0)), h('div', { class: 'row__sub' }, eta.stop ?? ''))
-    : h('div', { class: 'row__value' }, v.speedKmh !== undefined ? `${v.speedKmh} км/ч` : '—');
-  return h(
-    'button',
-    { class: 'row', type: 'button', onClick },
-    h(
-      'div',
-      { class: 'route-tile__num', style: { minWidth: '44px', color: KIND_COLOR[v.kind] } },
-      v.routeNumber,
-    ),
-    h(
-      'div',
-      { class: 'row__grow' },
-      h('div', { class: 'row__title' }, v.label ? `${v.label}` : 'Машина'),
-      h(
-        'div',
-        { class: 'row__sub' },
-        [v.status ? v.status : null, v.speedKmh !== undefined ? `${v.speedKmh} км/ч` : null, ageText(v.updatedAt)]
-          .filter(Boolean)
-          .join(' · ') || 'на линии',
-      ),
-    ),
-    left,
-  );
-}
-
-export function ageText(ts?: number): string | null {
-  if (!ts) return null;
-  const s = Math.max(0, Math.round((Date.now() - ts) / 1000));
-  if (s < 45) return 'только что';
-  if (s < 3600) return `${Math.round(s / 60)} мин назад`;
-  return `${(s / 3600).toFixed(1)} ч назад`;
-}
-
 export function emptyState(icon: string, title: string, hint?: string): HTMLElement {
   return h(
     'div',
@@ -87,62 +53,173 @@ export function emptyState(icon: string, title: string, hint?: string): HTMLElem
   );
 }
 
-export function stopRow(stop: Stop, onClick: () => void): HTMLElement {
-  return h(
-    'button',
-    { class: 'row', type: 'button', onClick },
-    h('div', { class: 'row__grow' }, h('div', { class: 'row__title' }, stop.name), stop.routes?.length ? h('div', { class: 'row__sub' }, stop.routes.slice(0, 8).join(' · ')) : null),
-    h('div', { class: 'row__value' }, 'табло →'),
-  );
+/** Подпись направления: конечная остановка + «A/B». */
+export function directionLabel(kind: TransportKind, from: string, to: string, index: number): string {
+  void kind;
+  return index === 0 ? `${from} → ${to}` : `${to} → ${from}`;
 }
 
-export function stopBoardView(board: StopBoard): HTMLElement {
-  if (!board.entries.length) {
-    return emptyState('🕓', 'Пока нет прогнозов', 'Источник не отдал табло для этой остановки');
-  }
-  return h(
-    'div',
-    { class: 'list' },
-    ...board.entries.map((e) =>
-      h(
-        'div',
-        { class: 'eta-line' },
-        h('div', { class: 'eta-line__num', style: { color: KIND_COLOR[e.kind] } }, e.routeNumber),
-        h('div', { class: 'eta-line__stop' }, KIND_LABEL[e.kind]),
-        h('div', { class: 'eta-line__time' }, formatEta(e.minutes)),
+export function stopsLineText(stops: RouteStop[], from: string, to: string): string {
+  if (!stops.length) return `${from} → ${to}`;
+  return `${stops[0].name} → ${stops[stops.length - 1].name}`;
+}
+
+/**
+ * Главный экран маршрута: вертикальная схема остановок, между которыми стоят
+ * машины. Понимать нужно ровно одно: какой автобус и в пределах какой остановки.
+ */
+export interface LineViewOptions {
+  stops: RouteStop[];
+  vehicles: Vehicle[];
+  direction: 'A' | 'B';
+  directionCount: number;
+  onDirection: (dir: 'A' | 'B') => void;
+  onStop: (stop: RouteStop) => void;
+  onVehicle: (vehicle: Vehicle) => void;
+  selectedVehicleId?: string | null;
+  from: string;
+  to: string;
+}
+
+export function lineView(opts: LineViewOptions): HTMLElement {
+  const { stops, vehicles, direction, directionCount, onDirection, onStop, onVehicle, selectedVehicleId, from, to } = opts;
+  const root = h('div', { class: 'line' });
+
+  // Переключатель направления
+  root.append(
+    h(
+      'div',
+      { class: 'line__directions' },
+      ...[0, 1].map((i) =>
+        h(
+          'button',
+          {
+            class: `line__dir${direction === (i === 0 ? 'A' : 'B') ? ' line__dir--active' : ''}`,
+            type: 'button',
+            onClick: () => onDirection(i === 0 ? 'A' : 'B'),
+          },
+          i === 0 ? `→ ${to}` : `← ${from}`,
+        ),
       ),
     ),
   );
+
+  if (directionCount > 1) {
+    // счётчик машин по направлению
+    root.append(
+      h(
+        'div',
+        { class: 'line__meta' },
+        `${vehicles.length} ${plural(vehicles.length, 'машина', 'машины', 'машин')} на этом направлении`,
+      ),
+    );
+  }
+
+  if (!stops.length) {
+    root.append(emptyState('🚏', 'Нет данных об остановках', 'Источник не отдал список остановок для этого маршрута'));
+    return root;
+  }
+
+  const byIndex = new Map<number, Vehicle[]>();
+  for (const v of vehicles) {
+    const idx = Math.min(Math.max(0, v.stopIndex), stops.length);
+    byIndex.set(idx, [...(byIndex.get(idx) ?? []), v]);
+  }
+  const atEndstop = vehicles.filter((v) => v.atEndstop);
+
+  // машины «до первой остановки»
+  const head = byIndex.get(0) ?? [];
+  if (head.length || atEndstop.length) {
+    root.append(
+      h(
+        'div',
+        { class: 'line__start' },
+        ...(head.length ? head.map((v) => vehiclePill(v, false, () => onVehicle(v), v.id === selectedVehicleId)) : []),
+        ...(atEndstop.length ? atEndstop.map((v) => vehiclePill(v, true, () => onVehicle(v), v.id === selectedVehicleId)) : []),
+      ),
+    );
+  }
+
+  const rows = stops.map((stop, i) => {
+    const row = h('div', { class: 'line__stop-row' });
+    row.append(
+      h(
+        'button',
+        { class: 'line__stop', type: 'button', onClick: () => onStop(stop) },
+        h('span', { class: 'line__dot' }),
+        h('span', { class: 'line__stop-name' }, stop.name),
+        stop.eta?.minutes !== undefined
+          ? h('span', { class: 'line__eta' }, formatEta(stop.eta.minutes))
+          : null,
+      ),
+    );
+    const here = (byIndex.get(i + 1) ?? []).filter((v) => !v.atEndstop);
+    if (here.length) {
+      row.append(
+        h(
+          'div',
+          { class: 'line__vehicles' },
+          ...here.map((v) => vehiclePill(v, false, () => onVehicle(v), v.id === selectedVehicleId)),
+        ),
+      );
+    }
+    return row;
+  });
+  root.append(h('div', { class: 'line__stops' }, ...rows));
+  return root;
 }
 
-export function vehicleDetails(v: Vehicle): HTMLElement {
-  const upcoming = v.upcoming ?? [];
+function vehiclePill(v: Vehicle, atEndstop: boolean, onClick: () => void, selected: boolean): HTMLElement {
+  const label = [v.routeNumber, v.label ? `№${v.label}` : ''].filter(Boolean).join(' ');
+  return h(
+    'button',
+    {
+      class: `veh${selected ? ' veh--active' : ''}${atEndstop ? ' veh--end' : ''}`,
+      type: 'button',
+      style: { '--kind': KIND_COLOR[v.kind] } as unknown as Record<string, string>,
+      onClick,
+    },
+    h('span', { class: 'veh__icon' }, atEndstop ? '🏁' : '🚌'),
+    h('span', { class: 'veh__num' }, label),
+    v.meters !== undefined ? h('span', { class: 'veh__dist' }, `${v.meters} м`) : null,
+    atEndstop ? h('span', { class: 'veh__dist' }, 'конечная') : null,
+    v.model ? h('span', { class: 'veh__model' }, v.model) : null,
+  );
+}
+
+export function vehicleCard(v: Vehicle, stopName: string | undefined, onClickStop: () => void): HTMLElement {
   return h(
     'div',
-    {},
+    { class: 'veh-card' },
     h(
       'div',
-      { style: { display: 'flex', gap: '10px', alignItems: 'center' } },
-      h('div', { class: 'route-tile__num', style: { color: KIND_COLOR[v.kind], fontSize: '30px' } }, v.routeNumber),
+      { class: 'veh-card__head' },
+      h('span', { class: 'route-tile__num', style: { color: KIND_COLOR[v.kind], minWidth: '40px' } }, v.routeNumber),
       h(
         'div',
         { class: 'row__grow' },
-        h('div', { class: 'row__title' }, `${KIND_LABEL[v.kind]}${v.label ? ` · ${v.label}` : ''}`),
-        h('div', { class: 'row__sub' }, [v.status, v.speedKmh !== undefined ? `${v.speedKmh} км/ч` : null, ageText(v.updatedAt)].filter(Boolean).join(' · ') || 'на линии'),
+        h('div', { class: 'row__title' }, [v.label ? `№ ${v.label}` : 'Машина', v.model].filter(Boolean).join(' · ')),
+        h('div', { class: 'row__sub' }, KIND_LABEL[v.kind] + (v.direction ? ` · направление ${v.direction === 'A' ? 'туда' : 'обратно'}` : '')),
       ),
-      v.approx ? h('span', { class: 'badge badge--demo' }, '≈ позиция') : null,
     ),
-    upcoming.length
+    h(
+      'button',
+      { class: 'veh-card__where', type: 'button', onClick: onClickStop },
+      v.atEndstop ? '🏁 На конечной' : `➜ Подъезжает к «${stopName ?? '—'}»`,
+      v.meters !== undefined ? h('span', { class: 'veh-card__dist' }, `менее ${v.meters} м`) : null,
+    ),
+    v.note ? h('div', { class: 'settings-note', style: { marginTop: '6px' } }, v.note) : null,
+    v.upcoming?.length
       ? h(
           'div',
-          { style: { marginTop: '8px' } },
-          h('div', { class: 'section-title', style: { padding: '10px 2px 2px' } }, 'Ближайшие остановки'),
-          ...upcoming.map((a) =>
+          { class: 'veh-card__next' },
+          h('div', { class: 'section-title', style: { padding: '10px 0 2px' } }, 'Дальше'),
+          ...v.upcoming.map((a) =>
             h(
               'div',
               { class: 'eta-line' },
               h('div', { class: 'eta-line__stop' }, a.stop),
-              h('div', { class: 'eta-line__time' }, a.meters !== undefined && a.minutes === undefined ? formatDistance(a.meters) : formatEta(a.minutes ?? 0)),
+              h('div', { class: 'eta-line__time' }, a.minutes !== undefined ? formatEta(a.minutes) : a.time ?? ''),
             ),
           ),
         )
@@ -150,24 +227,57 @@ export function vehicleDetails(v: Vehicle): HTMLElement {
   );
 }
 
+export function stopBoardView(board: StopBoard, onRoute?: (routeId: string) => void): HTMLElement {
+  if (!board.entries.length) {
+    return emptyState('🕓', 'Пока нет прогнозов', 'Источник не отдал табло — возможно, сейчас ночь или маршрут не ходит');
+  }
+  return h(
+    'div',
+    { class: 'list' },
+    ...board.entries.map((e) =>
+      h(
+        'button',
+        {
+          class: 'eta-line eta-line--btn',
+          type: 'button',
+          onClick: () => onRoute?.(e.routeId),
+        },
+        h('div', { class: 'eta-line__num', style: { color: KIND_COLOR[e.kind] } }, e.routeNumber),
+        h('div', { class: 'eta-line__stop' }, e.direction ? `→ ${e.direction}` : KIND_LABEL[e.kind]),
+        h('div', { class: 'eta-line__time' }, e.minutes <= 0 ? 'сейчас' : formatEta(e.minutes)),
+      ),
+    ),
+  );
+}
+
+export function stopRow(stop: Stop, onClick: () => void): HTMLElement {
+  return h(
+    'button',
+    { class: 'row', type: 'button', onClick },
+    h(
+      'div',
+      { class: 'row__grow' },
+      h('div', { class: 'row__title' }, stop.name),
+      stop.routes?.length ? h('div', { class: 'row__sub' }, stop.routes.slice(0, 8).map(prettyRouteId).join(' · ')) : null,
+    ),
+    h('div', { class: 'row__value' }, 'табло →'),
+  );
+}
+
+export function prettyRouteId(id: string): string {
+  const [kind, number] = id.split(':');
+  return `${number}${kind === 'bus' ? '' : ''}`;
+}
+
 export function badge(text: string, kind: 'live' | 'demo' | 'error' | 'muted' = 'muted'): HTMLElement {
   const cls = kind === 'muted' ? 'badge' : `badge badge--${kind}`;
   return h('span', { class: cls }, text);
 }
 
-export function demoBanner(onClose?: () => void): HTMLElement {
-  return h(
-    'div',
-    { class: 'card', style: { display: 'flex', gap: '10px', alignItems: 'flex-start', borderColor: 'color-mix(in srgb, var(--warn) 40%, transparent)' } },
-    h('div', { style: { fontSize: '20px' } }, '🧪'),
-    h(
-      'div',
-      { class: 'row__grow' },
-      h('div', { class: 'row__title' }, 'Демо-режим'),
-      h('div', { class: 'card__hint' }, 'Автобусы двигаются по симуляции, интернет не нужен. Переключите на живые данные в «Настройках».'),
-    ),
-    onClose ? h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Скрыть', onClick: onClose }, '✕') : null,
-  );
+function plural(n: number, one: string, few: string, many: string): string {
+  const m10 = n % 10;
+  const m100 = n % 100;
+  if (m10 === 1 && m100 !== 11) return one;
+  if (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14)) return few;
+  return many;
 }
-
-export { clear };

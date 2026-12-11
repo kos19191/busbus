@@ -2,7 +2,7 @@
  * Сервис-воркер BusBus (отдаётся как статический файл из public/).
  * Стратегия: сеть с фолбэком в кэш. Данные транспорта и тайлы карты не кэшируются.
  */
-const CACHE = 'busbus-v1';
+const CACHE = 'busbus-v2';
 const SHELL = ['./', './index.html'];
 
 self.addEventListener('install', (event) => {
@@ -27,7 +27,7 @@ self.addEventListener('fetch', (event) => {
   const req = event.request;
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
-  if (/markers\.php|listmarsh\.php|getMarshData|tile\.openstreetmap/.test(url.href)) return;
+  if (/getMarshData|raw\.githubusercontent\.com/.test(url.href)) return;
   event.respondWith(
     fetch(req)
       .then((res) => {

@@ -65,26 +65,14 @@ export default defineConfig({
     port: 5173,
     // превью-домены песочницы и локальные адреса
     allowedHosts: true,
-    // живые данные источников не поддерживают CORS — проксируем их в dev-режиме,
-    // чтобы можно было проверить реальный режим прямо в браузере
+    // портал не поддерживает CORS — в dev-режиме проксируем его,
+    // чтобы можно было проверить живые данные прямо в браузере
     proxy: {
-      '/dev-proxy/nsk': {
-        target: 'https://map.nskgortrans.ru',
-        changeOrigin: true,
-        secure: true,
-        rewrite: (p) => p.replace(/^\/dev-proxy\/nsk/, ''),
-      },
       '/dev-proxy/krsk': {
         target: 'https://mu-kgt.ru',
         changeOrigin: true,
         secure: true,
         rewrite: (p) => p.replace(/^\/dev-proxy\/krsk/, ''),
-      },
-      '/dev-proxy/nskwap': {
-        target: 'https://m.nskgortrans.ru',
-        changeOrigin: true,
-        secure: true,
-        rewrite: (p) => p.replace(/^\/dev-proxy\/nskwap/, ''),
       },
     },
   },
