@@ -1,10 +1,11 @@
 #!/usr/bin/env node
 /**
- * Проверка живых источников из node (без браузера): маршруты, машины,
- * геометрия/остановки и табло. Запускается в CI (ui-check) и локально.
+ * Проверка живого источника Красноярска из node (без браузера):
+ * каталог маршрутов, остановки по порядку, машины и табло.
+ * Запускается в CI (ui-check) и локально.
  *
- * Используется собранный код core? Нет — модули ESM на TS, поэтому
- * собираем временный бандл через esbuild из зависимостей vite.
+ * Модули core — TypeScript, поэтому собираем временный бандл через esbuild
+ * из зависимостей web (vite всё равно его ставит).
  */
 import { build } from 'esbuild';
 import { fileURLToPath } from 'node:url';
@@ -18,7 +19,8 @@ const outfile = path.join(root, 'web', 'scripts', '.lib-bundle.mjs');
 fs.writeFileSync(
   entry,
   `import { createLiveProvider } from '../../core/src/transport/index.ts';
-export { createLiveProvider };
+import { parseKrskPayload } from '../../core/src/transport/krsk.ts';
+export { createLiveProvider, parseKrskPayload };
 `,
 );
 
@@ -30,12 +32,10 @@ await build({
   target: 'node20',
   outfile,
   logLevel: 'silent',
-  alias: {},
 });
 
-const { createLiveProvider } = await import('file://' + outfile);
+const { createLiveProvider, parseKrskPayload } = await import('file://' + outfile);
 
-const only = process.argv[2] || 'nsk';
 const results = [];
 const lines = [];
 function log(ok, msg) {
@@ -44,50 +44,63 @@ function log(ok, msg) {
   console.log(`${ok ? 'PASS' : 'FAIL'} ${msg}`);
 }
 
-for (const city of only === 'all' ? ['nsk', 'krsk'] : [only]) {
-  const p = createLiveProvider(city);
-  try {
-    const routes = await p.routes();
-    log(routes.length > 0, `${city}: маршрутов ${routes.length}`);
-    const route = routes.find((r) => r.number === (city === 'nsk' ? '13' : '85')) ?? routes[0];
-    log(!!route, `${city}: выбран ${route?.kind} ${route?.number}`);
+// ---------- офлайн: разбор реального ответа портала ----------
+// ответ снят ночью, когда машин на линии нет, — именно этот случай ломал старый парсер
+const samplePath = path.join(root, 'core', 'src', 'data', 'krsk-sample.json');
+if (fs.existsSync(samplePath)) {
+  const sample = JSON.parse(fs.readFileSync(samplePath, 'utf8'));
+  const parsed = parseKrskPayload(sample, '6тр', 'tram');
+  log(Object.values(parsed.stops).every((list) => list.length > 0), `parse: остановки разобраны (${parsed.stops.A.length} / ${parsed.stops.B.length})`);
+  log(parsed.vehicles.length === 0, `parse: пустой список машин не роняет разбор (${parsed.vehicles.length})`);
+}
+const empty = parseKrskPayload(null, '85', 'bus');
+log(Object.keys(empty.stops).length === 0 && empty.vehicles.length === 0, 'parse: null-payload не роняет разбор');
 
-    const vehicles = await p.vehicles(route);
-    log(vehicles.length > 0, `${city}: машин ${vehicles.length}`);
-    if (vehicles[0]) {
-      const v = vehicles[0];
-      log(
-        Number.isFinite(v.lat) && Number.isFinite(v.lon) && Math.abs(v.lat - 55) < 1.5,
-        `${city}: координаты ${v.lat.toFixed(5)},${v.lon.toFixed(5)}`,
-      );
-    }
+// машина между остановками → позиция считается верно
+const withCar = parseKrskPayload(
+  {
+    marsh_title: '85',
+    forecast: '10:00',
+    directions: { A: { first: 'A', last: 'B' } },
+    ts_line: {
+      A: [
+        { obj: 'stop', st_title: 'Первая', st_arrive: '10:01' },
+        { obj: 'stop', st_title: 'Вторая', st_arrive: '10:03' },
+        { obj: 'ts', ts_id: 7, ts_numb: '42', ts_model: 'ЛиАЗ', ts_coment: 'менее 370 метров до «Вторая»' },
+        { obj: 'stop', st_title: 'Третья', st_arrive: '10:05' },
+      ],
+    },
+  },
+  '85',
+  'bus',
+);
+log(withCar.vehicles.length === 1 && withCar.vehicles[0].meters === 370, `parse: «менее N метров» → ${withCar.vehicles[0]?.meters}`);
+log(withCar.vehicles[0]?.stopIndex === 2, `parse: машина между второй и третьей остановкой (stopIndex=${withCar.vehicles[0]?.stopIndex})`);
 
-    if (p.trace && city === 'nsk') {
-      const trace = await p.trace(route);
-      log(trace.points.length > 10, `${city}: точек линии ${trace.points.length}`);
-      log(trace.stops.length > 10, `${city}: остановок ${trace.stops.length}`);
-      const stop = trace.stops[Math.floor(trace.stops.length / 2)];
-      const board = await p.stopBoard(stop);
-      log(board.entries.length > 0, `${city}: табло «${stop.name}» — ${board.entries.length} строк`);
-      if (board.entries[0]) console.log('     ', JSON.stringify(board.entries[0]));
-      log(
-        board.entries.every((e) => e.routeNumber && /[А-Яа-яA-Za-z0-9]/.test(e.routeNumber)),
-        `${city}: номера маршрутов в табло читаемы`,
-      );
-      log(
-        trace.stops.every((st) => /[А-Яа-яЁё]/.test(st.name)),
-        `${city}: названия остановок на кириллице (${trace.stops[0]?.name})`,
-      );
-    }
+// ---------- живой источник ----------
+try {
+  const p = createLiveProvider();
+  const routes = await p.routes();
+  log(routes.length >= 60, `каталог: маршрутов ${routes.length}`);
+  log(routes.every((r) => r.stopsCount && r.stopsCount > 1), 'каталог: у каждого маршрута есть остановки');
 
-    if (city === 'krsk') {
-      const raw = await p.fetchRaw(route);
-      log(raw.vehicles.length > 0, `${city}: машин в ответе ${raw.vehicles.length}`);
-    }
-  } catch (e) {
-    log(false, `${city}: ${e.message}`);
-    if (e.stack) console.log(e.stack.split('\n').slice(0, 4).join('\n'));
-  }
+  const route = routes.find((r) => r.number === '85') ?? routes[0];
+  log(!!route, `выбран ${route?.kind} ${route?.number}`);
+
+  const stops = await p.routeStops(route);
+  log(stops.length > 5, `${route.number}: остановок по порядку ${stops.length}`);
+  log(stops.every((s) => /[А-Яа-яЁё]/.test(s.name)), `${route.number}: названия на кириллице (${stops[0]?.name})`);
+
+  const vehicles = await p.vehicles(route);
+  log(Array.isArray(vehicles), `${route.number}: машин на линии ${vehicles.length}`);
+
+  const street = routes.find((r) => r.number === '7') ?? routes[1];
+  const other = await p.vehicles(street);
+  log(Array.isArray(other), `${street.number}: ответ по другому маршруту (${other.length})`);
+  const parsed = await p.fetchRaw(street);
+  log(Object.values(parsed.stops).some((l) => l.length > 3), `${street.number}: портал отдал ${parsed.stops.A?.length ?? 0} остановок`);
+} catch (e) {
+  log(false, `живой источник: ${e.message}`);
 }
 
 fs.rmSync(entry, { force: true });
@@ -102,7 +115,7 @@ try {
   fs.mkdirSync(out, { recursive: true });
   fs.writeFileSync(
     path.join(out, 'live-check.txt'),
-    [`Битые источники: ${results.length - failed.length}/${results.length}`, '', ...lines, ''].join('\n'),
+    [`Проверки: ${results.length - failed.length}/${results.length}`, '', ...lines, ''].join('\n'),
     'utf8',
   );
 } catch {}

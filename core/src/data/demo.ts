@@ -111,9 +111,10 @@ export class DemoProvider implements TransitProvider {
     return this.demos.map((d) => d.route);
   }
 
-  async routeStops(route: Route): Promise<RouteStop[]> {
+  async routeStops(route: Route, direction = 'A'): Promise<RouteStop[]> {
     const demo = this.demoOf(route);
-    return demo ? demo.stopsA : [];
+    if (!demo) return [];
+    return direction === 'B' ? demo.stopsB : demo.stopsA;
   }
 
   async vehicles(route: Route): Promise<Vehicle[]> {
@@ -169,10 +170,11 @@ export class DemoProvider implements TransitProvider {
     const entries: StopBoardEntry[] = [];
     const nowMin = this.cityMinutes();
     const name = stop.name;
+    const sameStop = (s: { name: string; regnum?: number }) => s.name === name;
     for (const demo of this.demos) {
       for (const dir of ['A', 'B'] as const) {
         const list = dir === 'A' ? demo.stopsA : demo.stopsB;
-        const index = list.findIndex((s) => s.name === name);
+        const index = list.findIndex(sameStop);
         if (index < 0) continue;
         for (const v of this.sim.filter((x) => x.demo === demo && x.direction === dir)) {
           let delta = index - v.pos;
@@ -193,13 +195,14 @@ export class DemoProvider implements TransitProvider {
     if (!entries.length) {
       // на остановке ещё нет машин — покажем, какие маршруты тут ходят
       for (const demo of this.demos) {
-        if (demo.stopsA.some((s) => s.name === name) || demo.stopsB.some((s) => s.name === name)) {
+        if (demo.stopsA.some(sameStop) || demo.stopsB.some(sameStop)) {
           entries.push({
             routeId: demo.route.id,
             routeNumber: demo.route.number,
             kind: demo.route.kind,
             minutes: 0,
             direction: demo.route.to,
+            timetable: true,
           });
         }
       }
@@ -216,11 +219,16 @@ export class DemoProvider implements TransitProvider {
 
 let cachedIndex: Map<string, { id: string; name: string; routes: string[] }> | null = null;
 
+/**
+ * Остановки города: одна и та же остановка в разных направлениях приходит
+ * с одинаковым `regnum`, а «КрасТЭЦ» на разных улицах — с разными.
+ * Поэтому ключ — regnum, а имя остаётся подписью.
+ */
 function stopsIndex(): Map<string, { id: string; name: string; routes: string[] }> {
   if (cachedIndex) return cachedIndex;
   const map = new Map<string, { id: string; name: string; routes: string[] }>();
   const cat = catalog as unknown as {
-    routes: { kind: TransportKind; number: string; stops: Record<string, { name: string }[]> }[];
+    routes: { kind: TransportKind; number: string; stops: Record<string, { name: string; regnum?: number }[]> }[];
   };
   for (const entry of cat.routes) {
     const routeId = `${entry.kind}:${entry.number}`;

@@ -1,11 +1,11 @@
 /**
- * Снимает снапшот живых данных и кладёт его в data/live/<город>.json.
+ * Снимает срез живых данных Красноярска и кладёт его в data/live/krsk.json.
  *
- * Зачем: официальные порталы (ЦУГАЭТ, Красноярскгортранс) не отдают
- * CORS-заголовки, поэтому веб-версия на GitHub Pages не может обращаться к ним
- * напрямую. Снапшот делает GitHub Actions и публикует в ветке `ci/live`,
- * откуда браузер читает JSON по обычному HTTPS (raw.githubusercontent.com
- * отдаёт `access-control-allow-origin: *`). В APK мост работает без этого.
+ * Зачем: портал mu-kgt.ru не отдаёт CORS-заголовки, поэтому веб-версия
+ * не может обращаться к нему напрямую. Срез делает GitHub Actions и публикует
+ * в ветке `ci/live`, откуда браузер читает JSON по обычному HTTPS
+ * (raw.githubusercontent.com отдаёт `access-control-allow-origin: *`).
+ * В APK нативный мост работает без этого.
  *
  * Запуск: node scripts/snapshot.mjs   (в CI, каждые 10 минут)
  */
@@ -22,11 +22,7 @@ const entry = path.join(root, 'scripts', '.snapshot-entry.ts');
 const bundle = path.join(root, 'scripts', '.snapshot-bundle.mjs');
 const outDir = path.join(root, 'data', 'live');
 
-writeFileSync(
-  entry,
-  `export { createLiveProvider } from '../core/src/transport/index';
-`,
-);
+writeFileSync(entry, `export { KrskProvider } from '../core/src/transport/krsk';\n`);
 
 await build({
   entryPoints: [entry],
@@ -36,104 +32,102 @@ await build({
   target: 'node20',
   outfile: bundle,
   logLevel: 'silent',
+  loader: { '.json': 'json' },
 });
-
 
 mkdirSync(outDir, { recursive: true });
 
-/** Сколько машин и остановок кладём в снапшот (чтобы файл оставался лёгким). */
-const MAX_VEHICLES = 900;
-const MAX_BOARDS = 160;
+/** Портал может отвечать медленно: параллелим по 4 запроса. */
+const CONCURRENCY = 4;
+/** Табло собираем не для всех остановок — файл должен оставаться лёгким. */
+const MAX_BOARDS = 120;
 
-/**
- * createProvider в браузерной сборке отдаёт снапшот, но здесь node — прямой
- * источник. Поэтому создаём провайдеры вручную.
- */
-async function liveProvider(city) {
+async function main() {
   const mod = await import('file://' + bundle);
-  return mod.createLiveProvider(city);
-}
-
-async function snapshot(city) {
-  const provider = await liveProvider(city);
+  const provider = new mod.KrskProvider({ timeoutMs: 25_000 });
   const routes = await provider.routes();
+  const stops = provider.stops ? await provider.stops() : [];
+
   const vehicles = [];
-  const stopMap = new Map();
-
-  // Машины собираем пачками по несколько маршрутов — источник это позволяет.
-  const batch = city === 'nsk' ? 12 : 4;
-  for (let i = 0; i < routes.length; i += batch) {
-    const chunk = routes.slice(i, i + batch);
-    try {
-      if (city === 'nsk' && provider.vehiclesMany) {
-        vehicles.push(...(await provider.vehiclesMany(chunk)));
-      } else {
-        for (const route of chunk) {
-          try {
-            vehicles.push(...(await provider.vehicles(route)));
-          } catch {
-            /* маршрут мог не отдать данные */
-          }
-        }
+  const routeStops = [];
+  for (let i = 0; i < routes.length; i += CONCURRENCY) {
+    const chunk = routes.slice(i, i + CONCURRENCY);
+    const results = await Promise.allSettled(chunk.map((route) => provider.fetchRaw(route)));
+    results.forEach((res, k) => {
+      const route = chunk[k];
+      if (res.status !== 'fulfilled') return;
+      const parsed = res.value;
+      const dirs = {};
+      for (const [dir, list] of Object.entries(parsed.stops)) {
+        if (list.length) dirs[dir] = list;
       }
-    } catch {
-      /* пачка не удалась — идём дальше */
-    }
-    if (vehicles.length >= MAX_VEHICLES) break;
+      if (Object.keys(dirs).length) routeStops.push({ routeId: route.id, directions: dirs });
+      for (const v of parsed.vehicles) {
+        // прогнозы ближайших остановок — чтобы карточка машины работала из среза
+        const list = parsed.stops[v.direction] ?? [];
+        const upcoming = list
+          .slice(v.stopIndex, v.stopIndex + 4)
+          .map((s) => s.eta)
+          .filter((a) => a && a.minutes !== undefined);
+        vehicles.push({
+          id: v.id,
+          routeId: route.id,
+          routeNumber: route.number,
+          kind: route.kind,
+          direction: v.direction,
+          stopIndex: v.stopIndex,
+          meters: v.meters,
+          note: v.distanceText,
+          label: v.number || undefined,
+          model: v.model,
+          atEndstop: v.atEndstop,
+          upcoming: upcoming.length ? upcoming : undefined,
+        });
+      }
+    });
+    const live = results.filter((r) => r.status === 'fulfilled').length;
+    console.log(`${Math.min(i + CONCURRENCY, routes.length)}/${routes.length} маршрутов, ответили ${live}, машин ${vehicles.length}`);
+    if (vehicles.length >= 1200) break;
   }
 
-  // Остановки: из трасс (NSK) или из ответа по маршруту (КРСК).
-  try {
-    const stops = (await provider.stops?.()) ?? [];
-    for (const stop of stops) stopMap.set(stop.id, stop);
-  } catch {
-    /* без остановок снапшот тоже полезен */
-  }
-
+  // Табло: собираем по остановкам, через которые идёт больше всего маршрутов,
+  // чтобы срез не разросся (каждое табло — это запросы по всем маршрутам).
   const boards = {};
-  if (provider.stopBoard) {
-    let taken = 0;
-    for (const stop of stopMap.values()) {
-      if (taken >= MAX_BOARDS) break;
-      try {
-        const board = await provider.stopBoard(stop);
-        if (board.entries.length) boards[stop.id] = board;
-        taken++;
-      } catch {
-        /* отдельная остановка могла не ответить */
-      }
+  const popular = [...stops].sort((a, b) => (b.routes?.length ?? 0) - (a.routes?.length ?? 0)).slice(0, MAX_BOARDS);
+  for (const stop of popular) {
+    try {
+      const board = await provider.stopBoard(stop);
+      if (board.entries.length) boards[stop.id] = board;
+    } catch {
+      /* отдельная остановка могла не ответить */
     }
   }
 
-  return {
-    city,
+  const payload = {
     at: Date.now(),
-    source: provider.label,
-    routes,
-    vehicles: vehicles.slice(0, MAX_VEHICLES),
-    stops: [...stopMap.values()],
-    boards,
+    cities: {
+      krsk: {
+        city: 'krsk',
+        at: Date.now(),
+        source: provider.label,
+        vehicles,
+        routes: routeStops,
+        stops,
+        boards,
+      },
+    },
   };
+  writeFileSync(path.join(outDir, 'krsk.json'), JSON.stringify(payload));
+  writeFileSync(path.join(outDir, 'snapshot.json'), JSON.stringify(payload));
+  console.log(
+    `krsk: маршрутов ${routes.length}, машин ${vehicles.length}, ` +
+      `с остановками ${routeStops.length}, остановок ${stops.length}, табло ${Object.keys(boards).length}`,
+  );
 }
 
-const result = { at: Date.now(), cities: {} };
-for (const city of ['nsk', 'krsk']) {
-  try {
-    const data = await snapshot(city);
-    result.cities[city] = data;
-    // Отдельный файл на город: веб-версия тянет только нужный, а не оба сразу
-    writeFileSync(path.join(outDir, `${city}.json`), JSON.stringify({ at: result.at, cities: { [city]: data } }));
-    console.log(
-      `${city}: маршрутов ${data.routes.length}, машин ${data.vehicles.length}, ` +
-        `остановок ${data.stops.length}, табло ${Object.keys(data.boards).length}`,
-    );
-  } catch (e) {
-    console.log(`${city}: снапшот не удался (${e.message})`);
-  }
+try {
+  await main();
+} finally {
+  rmSync(entry, { force: true });
+  rmSync(bundle, { force: true });
 }
-
-writeFileSync(path.join(outDir, 'snapshot.json'), JSON.stringify(result));
-console.log('Записано', path.join(outDir, 'snapshot.json'));
-
-rmSync(entry, { force: true });
-rmSync(bundle, { force: true });

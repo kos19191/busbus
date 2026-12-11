@@ -4,7 +4,8 @@
   "private": true,
   "description": "UI- и транспортное ядро BusBus: маршруты, схема остановок, табло, провайдеры данных Красноярска. Используется веб-версией и Android-приложением.",
   "scripts": {
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "check": "node scripts/check-parsers.mjs"
   },
   "devDependencies": {
     "typescript": "^5.9.3"

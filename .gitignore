@@ -20,3 +20,4 @@ scripts/.geo-debug.json
 
 data/live/
 scripts/.snapshot-*
+web/scripts/.lib-*

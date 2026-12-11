@@ -1,7 +1,15 @@
 import type { Route, RouteStop, Stop, StopBoard, TransportKind, Vehicle } from '../transport/types';
 import { KIND_COLOR, KIND_LABEL, KIND_LABEL_PLURAL } from '../transport/types';
-import { formatEta } from '../transport/geo';
 import { h } from './dom';
+
+export function formatEta(minutes: number): string {
+  if (minutes <= 0) return 'сейчас';
+  if (minutes === 1) return '1 мин';
+  if (minutes < 60) return `${minutes} мин`;
+  const hh = Math.floor(minutes / 60);
+  const mm = minutes % 60;
+  return mm ? `${hh} ч ${mm} мин` : `${hh} ч`;
+}
 
 export function kindDot(kind: TransportKind): HTMLElement {
   return h('span', { class: 'kind-dot', style: { background: KIND_COLOR[kind] } });
@@ -77,12 +85,18 @@ export interface LineViewOptions {
   onStop: (stop: RouteStop) => void;
   onVehicle: (vehicle: Vehicle) => void;
   selectedVehicleId?: string | null;
+  /** Начальная остановка направления A (для подписи «туда») */
   from: string;
+  /** Конечная остановка направления A (для подписи «обратно») */
   to: string;
+  /** Первая остановка направления B — та, к которой едет «обратно» */
+  dirFrom?: string;
+  /** Первая остановка направления A */
+  dirTo?: string;
 }
 
 export function lineView(opts: LineViewOptions): HTMLElement {
-  const { stops, vehicles, direction, directionCount, onDirection, onStop, onVehicle, selectedVehicleId, from, to } = opts;
+  const { stops, vehicles, direction, directionCount, onDirection, onStop, onVehicle, selectedVehicleId, to, dirFrom, dirTo } = opts;
   const root = h('div', { class: 'line' });
 
   // Переключатель направления
@@ -98,19 +112,20 @@ export function lineView(opts: LineViewOptions): HTMLElement {
             type: 'button',
             onClick: () => onDirection(i === 0 ? 'A' : 'B'),
           },
-          i === 0 ? `→ ${to}` : `← ${from}`,
+          i === 0 ? `→ ${dirTo || to}` : `← ${dirFrom || to}`,
         ),
       ),
     ),
   );
 
   if (directionCount > 1) {
-    // счётчик машин по направлению
     root.append(
       h(
         'div',
         { class: 'line__meta' },
-        `${vehicles.length} ${plural(vehicles.length, 'машина', 'машины', 'машин')} на этом направлении`,
+        vehicles.length
+          ? `${vehicles.length} ${plural(vehicles.length, 'машина', 'машины', 'машин')} на этом направлении`
+          : 'Машин на этом направлении сейчас нет',
       ),
     );
   }
@@ -244,7 +259,7 @@ export function stopBoardView(board: StopBoard, onRoute?: (routeId: string) => v
         },
         h('div', { class: 'eta-line__num', style: { color: KIND_COLOR[e.kind] } }, e.routeNumber),
         h('div', { class: 'eta-line__stop' }, e.direction ? `→ ${e.direction}` : KIND_LABEL[e.kind]),
-        h('div', { class: 'eta-line__time' }, e.minutes <= 0 ? 'сейчас' : formatEta(e.minutes)),
+        h('div', { class: 'eta-line__time' }, e.timetable ? 'по расписанию' : e.minutes <= 0 ? 'сейчас' : formatEta(e.minutes)),
       ),
     ),
   );

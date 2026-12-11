@@ -44,11 +44,8 @@ import org.json.JSONObject;
  * (собирается из каталога web в single-file HTML). Здесь — платформенная обвязка:
  *
  *  • открываем локальную сборку через https://appassets.androidplatform.net,
- *    чтобы работали localStorage, service worker и запросы к внешним API;
- *  • просим разрешение на геолокацию и пробрасываем его в WebView;
- *  • добавляем CORS-заголовки к ответам официальных порталов, потому что они
- *    не отдают Access-Control-Allow-Origin — в браузере это ломает запросы,
- *    а в WebView мы можем переписать ответ на лету;
+ *    чтобы работали localStorage и запросы к внешним адресам;
+ *  • мост BusBusAndroid.httpGet забирает данные портала мимо браузерных CORS-правил;
  *  • поддерживаем светлую/тёмную системную тему и edge-to-edge.
  */
 public class MainActivity extends AppCompatActivity {
@@ -114,7 +111,7 @@ public class MainActivity extends AppCompatActivity {
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 String url = request.getUrl().toString();
                 if (url.startsWith(APP_ORIGIN)) return false; // внутри приложения
-                // Внешние ссылки (порталы, OSM, лицензии) открываем в системном браузере
+                // Внешние ссылки (портал, лицензии) открываем в системном браузере
                 try {
                     startActivity(new android.content.Intent(android.content.Intent.ACTION_VIEW,
                             android.net.Uri.parse(url)));
@@ -195,10 +192,10 @@ public class MainActivity extends AppCompatActivity {
     /**
      * Нативный HTTP-мост для веб-ядра.
      *
-     * Официальные порталы (map.nskgortrans.ru, mu-kgt.ru) не отдают CORS-заголовки,
-     * поэтому fetch внутри WebView для них блокируется. JS-ядро вызывает этот мост,
-     * получает JSON-конверт {"status":..,"text":..,"headers":{..}} и работает с ним
-     * так же, как с обычным fetch. Никаких посредников и прокси не нужно.
+     * Портал mu-kgt.ru не отдаёт CORS-заголовки, поэтому fetch внутри WebView
+     * для него блокируется. JS-ядро вызывает этот мост, получает JSON-конверт
+     * {"status":..,"text":..,"headers":{..}} и работает с ним так же, как с обычным
+     * fetch. Никаких посредников и прокси не нужно.
      */
     private class NativeBridge {
         @android.webkit.JavascriptInterface
@@ -246,8 +243,7 @@ public class MainActivity extends AppCompatActivity {
         int n;
         while ((n = stream.read(buf)) > 0) out.write(buf, 0, n);
         stream.close();
-        // Источники отдают UTF-8 (Новосибирск) — декодируем как UTF-8;
-        // WAP-табло в cp1251 распознаётся в JS при необходимости.
+        // Портал отдаёт UTF-8 (в т.ч. в заголовке content-type).
         return out.toString("UTF-8");
     }
 

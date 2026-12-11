@@ -1,16 +1,15 @@
 /**
- * Скриншоты интерфейса для CI: мобильный и десктопный экраны + проверка ошибок в консоли.
+ * Скриншоты интерфейса для CI: мобильные экраны и десктоп + ошибки в консоли.
  * Запускается после `vite preview` (http://127.0.0.1:4173).
  */
 import puppeteer from 'puppeteer-core';
-import { mkdirSync, writeFileSync, readFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 
 const URL = process.env.SHOT_URL || 'http://127.0.0.1:4173/';
 const OUT = join(process.cwd(), '..', 'ci', 'shots');
 mkdirSync(OUT, { recursive: true });
 
-import { existsSync } from 'node:fs';
 const candidates = [
   process.env.CHROME_PATH,
   '/usr/bin/google-chrome',
@@ -24,61 +23,69 @@ if (!executablePath) {
   process.exit(1);
 }
 
+const clickTab = async (page, index) => {
+  await page.evaluate((i) => {
+    const tabs = [...document.querySelectorAll('.tabbar__btn')];
+    if (tabs[i]) tabs[i].click();
+  }, index);
+};
+
 const scenarios = [
   {
-    name: 'mobile-map',
+    name: 'mobile-routes',
     viewport: { width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true },
     steps: async (page) => {
-      await page.waitForSelector('.vehicle-marker', { timeout: 15000 }).catch(() => {});
-      await new Promise((r) => setTimeout(r, 1200));
+      await page.waitForSelector('.route-tile', { timeout: 15000 }).catch(() => {});
+      await new Promise((r) => setTimeout(r, 600));
     },
   },
   {
     name: 'mobile-route',
     viewport: { width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true },
     steps: async (page) => {
+      await page.waitForSelector('.route-tile', { timeout: 15000 }).catch(() => {});
+      // открываем маршрут 85 (первая плитка — из избранного)
       await page.evaluate(() => {
-        const tabs = [...document.querySelectorAll('.tabbar__btn')];
-        if (tabs[1]) tabs[1].click();
+        const tile = [...document.querySelectorAll('.route-tile')].find((t) => t.textContent.includes('85'));
+        if (tile) tile.click();
       });
-      await new Promise((r) => setTimeout(r, 400));
-      await page.evaluate(() => {
-        const tiles = [...document.querySelectorAll('.route-tile')];
-        if (tiles[0]) tiles[0].click();
-      });
+      await page.waitForSelector('.line__stop', { timeout: 20000 }).catch(() => {});
       await new Promise((r) => setTimeout(r, 1600));
+    },
+  },
+  {
+    name: 'mobile-route-vehicles',
+    viewport: { width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true },
+    steps: async (page) => {
+      await page.waitForSelector('.route-tile', { timeout: 15000 }).catch(() => {});
+      await page.evaluate(() => {
+        const tile = [...document.querySelectorAll('.route-tile')].find((t) => t.textContent.includes('4т'));
+        if (tile) tile.click();
+      });
+      await page.waitForSelector('.line__stop', { timeout: 20000 }).catch(() => {});
+      await new Promise((r) => setTimeout(r, 1800));
     },
   },
   {
     name: 'mobile-stops',
     viewport: { width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true },
     steps: async (page) => {
-      // вкладка «Остановки» — список подгружается сам
-      await page.evaluate(() => {
-        const tabs = [...document.querySelectorAll('.tabbar__btn')];
-        if (tabs[2]) tabs[2].click();
-      });
+      await clickTab(page, 1);
       await page.waitForSelector('.sheet__body .row', { timeout: 20000 }).catch(() => {});
-      await new Promise((r) => setTimeout(r, 1600));
+      await new Promise((r) => setTimeout(r, 1500));
     },
   },
   {
     name: 'mobile-board',
     viewport: { width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true },
     steps: async (page) => {
-      await page.evaluate(() => {
-        const tabs = [...document.querySelectorAll('.tabbar__btn')];
-        if (tabs[2]) tabs[2].click();
-      });
+      await clickTab(page, 1);
       await page.waitForSelector('.sheet__body button.row', { timeout: 20000 }).catch(() => {});
-      await new Promise((r) => setTimeout(r, 1500));
-      const opened = await page.evaluate(() => {
-        const row = [...document.querySelectorAll('.sheet__body button.row')][0];
-        if (!row) return false;
-        row.click();
-        return true;
+      await new Promise((r) => setTimeout(r, 1200));
+      await page.evaluate(() => {
+        const row = document.querySelector('.sheet__body button.row');
+        if (row) row.click();
       });
-      if (!opened) console.log('board: кнопка остановки не найдена');
       await new Promise((r) => setTimeout(r, 2500));
     },
   },
@@ -86,35 +93,59 @@ const scenarios = [
     name: 'mobile-settings',
     viewport: { width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true },
     steps: async (page) => {
-      await page.evaluate(() => {
-        const tabs = [...document.querySelectorAll('.tabbar__btn')];
-        if (tabs[3]) tabs[3].click();
-      });
+      await clickTab(page, 2);
       await new Promise((r) => setTimeout(r, 500));
     },
   },
   {
-    name: 'desktop-map',
+    name: 'desktop-route',
     viewport: { width: 1280, height: 820, deviceScaleFactor: 1 },
     steps: async (page) => {
-      await page.waitForSelector('.vehicle-marker', { timeout: 15000 }).catch(() => {});
-      await new Promise((r) => setTimeout(r, 1200));
+      await page.waitForSelector('.route-tile', { timeout: 15000 }).catch(() => {});
+      await page.evaluate(() => {
+        const tile = [...document.querySelectorAll('.route-tile')].find((t) => t.textContent.includes('85'));
+        if (tile) tile.click();
+      });
+      await page.waitForSelector('.line__stop', { timeout: 20000 }).catch(() => {});
+      await new Promise((r) => setTimeout(r, 1600));
     },
   },
 ];
 
-// живой режим: включаем до первой отрисовки, чтобы приложение стартовало с источником
+// живой режим в браузере читает срез из ci/live — подсовываем локальную копию
 const liveScenario = {
-  name: process.env.SHOT_LIVE_NAME || 'mobile-live',
+  name: process.env.SHOT_LIVE_NAME || 'mobile-live-route',
   viewport: { width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true },
   init: () => {
-    const raw = localStorage.getItem('busbus.settings.v1');
-    const base = raw ? JSON.parse(raw) : { city: 'nsk', theme: 'dark' };
-    localStorage.setItem('busbus.settings.v1', JSON.stringify({ ...base, mode: 'live' }));
+    const raw = localStorage.getItem('busbus.settings.v2');
+    const base = raw ? JSON.parse(raw) : { theme: 'dark' };
+    localStorage.setItem('busbus.settings.v2', JSON.stringify({ ...base, mode: 'live' }));
   },
   steps: async (page) => {
-    await page.waitForSelector('.vehicle-marker', { timeout: 25000 }).catch(() => {});
+    await page.waitForSelector('.route-tile', { timeout: 25000 }).catch(() => {});
+    await page.evaluate(() => {
+      const tile = [...document.querySelectorAll('.route-tile')].find((t) => t.textContent.includes('85'));
+      if (tile) tile.click();
+    });
+    await page.waitForSelector('.line__stop', { timeout: 25000 }).catch(() => {});
     await new Promise((r) => setTimeout(r, 2500));
+  },
+};
+
+const demoScenario = {
+  name: 'mobile-demo-route',
+  viewport: { width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true },
+  init: () => {
+    localStorage.setItem('busbus.settings.v2', JSON.stringify({ mode: 'demo', theme: 'dark', showDemoNotice: false }));
+  },
+  steps: async (page) => {
+    await page.waitForSelector('.route-tile', { timeout: 15000 }).catch(() => {});
+    await page.evaluate(() => {
+      const tile = [...document.querySelectorAll('.route-tile')].find((t) => t.textContent.includes('85'));
+      if (tile) tile.click();
+    });
+    await page.waitForSelector('.line__stop', { timeout: 20000 }).catch(() => {});
+    await new Promise((r) => setTimeout(r, 1500));
   },
 };
 
@@ -124,8 +155,14 @@ const browser = await puppeteer.launch({
   args: ['--no-sandbox', '--disable-dev-shm-usage', '--font-render-hinting=none'],
 });
 
+const all = [
+  ...scenarios,
+  demoScenario,
+  ...(process.env.SHOT_LIVE ? [liveScenario] : []),
+];
+
 const report = [];
-for (const sc of [...scenarios, ...(process.env.SHOT_LIVE ? [liveScenario] : [])]) {
+for (const sc of all) {
   const page = await browser.newPage();
   const logs = [];
   page.on('console', (m) => {
@@ -137,7 +174,6 @@ for (const sc of [...scenarios, ...(process.env.SHOT_LIVE ? [liveScenario] : [])
   });
   page.on('requestfailed', (req) => logs.push(`[failed] ${req.url().slice(0, 140)} ${req.failure()?.errorText ?? ''}`));
   await page.setViewport(sc.viewport);
-  // локальный снапшот живых данных (CI кладёт его рядом), иначе берём URL из настроек
   if (process.env.BUSBUS_SNAPSHOT_LOCAL) {
     await page.setRequestInterception(true);
     page.on('request', async (req) => {
@@ -160,7 +196,7 @@ for (const sc of [...scenarios, ...(process.env.SHOT_LIVE ? [liveScenario] : [])
   }
   if (sc.init) await page.evaluateOnNewDocument(sc.init);
   await page.goto(URL, { waitUntil: 'networkidle2', timeout: 45000 });
-  await new Promise((r) => setTimeout(r, 900));
+  await new Promise((r) => setTimeout(r, 700));
   try {
     await sc.steps(page);
   } catch (e) {
@@ -169,9 +205,13 @@ for (const sc of [...scenarios, ...(process.env.SHOT_LIVE ? [liveScenario] : [])
   const file = join(OUT, `${sc.name}.png`);
   await page.screenshot({ path: file });
   const title = await page.title();
-  const markers = await page.evaluate(() => document.querySelectorAll('.vehicle-marker').length);
-  const tabs = await page.evaluate(() => document.querySelectorAll('.tabbar__btn').length);
-  report.push({ name: sc.name, title, markers, tabs, logs });
+  const stats = await page.evaluate(() => ({
+    stops: document.querySelectorAll('.line__stop').length,
+    vehicles: document.querySelectorAll('.veh').length,
+    tiles: document.querySelectorAll('.route-tile').length,
+    tabs: document.querySelectorAll('.tabbar__btn').length,
+  }));
+  report.push({ name: sc.name, title, ...stats, logs });
   await page.close();
 }
 await browser.close();
@@ -185,7 +225,7 @@ ${report
   .map(
     (r) =>
       `<section style="margin:18px 0"><h2>${r.name}</h2>` +
-      `<p>маркеров: ${r.markers}, вкладок: ${r.tabs}, ошибок: ${r.logs.length}</p>` +
+      `<p>остановок: ${r.stops}, машин: ${r.vehicles}, плиток маршрутов: ${r.tiles}, вкладок: ${r.tabs}, ошибок: ${r.logs.length}</p>` +
       `<img src="./${r.name}.png" style="max-width:${r.name.startsWith('desktop') ? '100%' : '390px'};border-radius:14px;border:1px solid #333">` +
       (r.logs.length ? `<pre style="white-space:pre-wrap;color:#fca5a5">${r.logs.join('\n').replace(/</g, '&lt;')}</pre>` : '') +
       `</section>`,

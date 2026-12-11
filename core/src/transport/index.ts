@@ -7,7 +7,6 @@ import { isNativeHttp } from './http';
 
 export * from './types';
 export * from './provider';
-export * from './geo';
 export {
   httpGet,
   httpGetDirect,

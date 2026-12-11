@@ -3,7 +3,7 @@ import { createProvider, resetDemo } from '../transport';
 import { setProxy } from '../transport/http';
 import type { DataMode, Route, RouteStop, Stop, StopBoard, TransportKind, Vehicle } from '../transport/types';
 import { CITY, KIND_COLOR, KIND_LABEL } from '../transport/types';
-import { krkCatalogEntry } from '../transport/krsk';
+import { krkCatalogEntry, krkStaticStops } from '../transport/krsk';
 import { Store, type SelectionState } from './store';
 import { h, clear } from './dom';
 import { alertDialog } from './dialogs';
@@ -48,6 +48,7 @@ export class BusApp {
   private vehiclesStatus: 'idle' | 'loading' | 'ok' | 'error' = 'idle';
   private vehiclesError?: string;
   private lastUpdate?: number;
+  private staleSince?: number;
   private selectedVehicleId: string | null = null;
 
   /** Табло остановки */
@@ -121,6 +122,8 @@ export class BusApp {
     this.vehicles = [];
     this.vehiclesStatus = 'loading';
     this.selectedVehicleId = null;
+    this.staleSince = undefined;
+    this.lastUpdate = undefined;
     this.renderTabbar();
     this.renderSheet();
     void this.loadStops(route);
@@ -133,15 +136,16 @@ export class BusApp {
   }
 
   private async loadStops(route: Route): Promise<void> {
+    const direction = this.direction;
     this.stopsLoading = true;
-    this.vehiclesStatus = 'loading';
     this.renderSheet();
     try {
-      this.stops = await this.provider.routeStops(route);
+      const stops = await this.provider.routeStops(route, direction);
+      if (this.direction === direction) this.stops = stops;
     } catch {
-      this.stops = [];
+      if (this.direction === direction) this.stops = [];
     } finally {
-      this.stopsLoading = false;
+      if (this.direction === direction) this.stopsLoading = false;
     }
     this.renderSheet();
   }
@@ -160,6 +164,8 @@ export class BusApp {
       this.vehiclesStatus = 'ok';
       this.vehiclesError = undefined;
       this.lastUpdate = Date.now();
+      const provider = this.provider as unknown as { snapshotAt?: number };
+      this.staleSince = provider.snapshotAt;
       if (this.view === 'vehicle' && this.selectedVehicleId && !vehicles.some((v) => v.id === this.selectedVehicleId)) {
         this.view = 'route';
         this.selectedVehicleId = null;
@@ -414,7 +420,11 @@ export class BusApp {
           direction: this.direction,
           directionCount: 2,
           onDirection: (dir) => {
+            if (this.direction === dir) return;
             this.direction = dir;
+            this.stops = [];
+            const route = this.selected.route;
+            if (route) void this.loadStops(route);
             this.renderSheet();
           },
           onStop: (stop) => void this.openStopBoard(stop),
@@ -426,6 +436,8 @@ export class BusApp {
           selectedVehicleId: this.selectedVehicleId,
           from: route.from ?? '',
           to: route.to ?? route.number,
+          dirFrom: krkStaticStops(route.id, 'B')[0]?.name ?? route.to ?? '',
+          dirTo: krkStaticStops(route.id, 'A')[0]?.name ?? route.from ?? '',
         }),
       );
     }
@@ -434,8 +446,12 @@ export class BusApp {
       body.append(
         emptyState(
           '🌙',
-          'Машин на маршруте сейчас нет',
-          this.store.get().mode === 'demo' ? 'Подождите пару секунд — симуляция расставит машины' : 'Так бывает ночью или когда маршрут не обслуживается',
+          this.staleSince ? 'На момент среза машин не было' : 'Машин на маршруте сейчас нет',
+          this.store.get().mode === 'demo'
+            ? 'Подождите пару секунд — симуляция расставит машины'
+            : this.staleSince
+              ? 'Портал фиксирует машины только с началом движения — обычно с 5–6 утра. Остановки и маршруты доступны всегда.'
+              : 'Так бывает ночью или когда маршрут не обслуживается. Маршрут появится, когда выйдет первая машина.',
         ),
       );
     }
@@ -444,7 +460,11 @@ export class BusApp {
       h(
         'div',
         { class: 'sheet__foot' },
-        this.lastUpdate ? `Обновлено ${timeText(this.lastUpdate)}` : 'Загружаем данные…',
+        this.staleSince
+          ? `Срез данных на ${timeText(this.staleSince)} · обновляется каждые 10 минут`
+          : this.lastUpdate
+            ? `Обновлено ${timeText(this.lastUpdate)}`
+            : 'Загружаем данные…',
         this.provider.mode === 'demo' ? h('span', { class: 'badge badge--demo', style: { marginLeft: '8px' } }, 'демо') : null,
       ),
     );
@@ -494,7 +514,7 @@ export class BusApp {
       body.append(emptyState('🔍', 'Остановка не найдена', 'Попробуйте другое название'));
     } else {
       body.append(h('div', { class: 'section-title' }, `Остановки · ${this.cityStops.length}${q ? ` · найдено ${list.length}` : ''}`));
-      body.append(...list.slice(0, 120).map((s) => stopRow(s, () => void this.openBoard(s))));
+      body.append(...list.slice(0, 120).map((s) => stopRow(s, () => void this.openStopBoard(s))));
     }
     return [body];
   }

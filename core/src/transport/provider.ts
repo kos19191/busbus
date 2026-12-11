@@ -17,7 +17,7 @@ export interface TransitProvider {
   vehicles(route: Route): Promise<Vehicle[]>;
 
   /** Остановки маршрута по порядку (для схемы линии) */
-  routeStops(route: Route): Promise<RouteStop[]>;
+  routeStops(route: Route, direction?: string): Promise<RouteStop[]>;
 
   /** Прогноз прибытия на остановку (если провайдер умеет) */
   stopBoard?(stop: Stop): Promise<StopBoard>;

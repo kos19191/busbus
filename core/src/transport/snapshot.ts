@@ -16,6 +16,12 @@ export interface SnapshotRouteStops {
   directions: Record<string, RouteStop[]>;
 }
 
+export interface SnapshotStop {
+  id: string;
+  name: string;
+  routes: string[];
+}
+
 export interface SnapshotCity {
   city: 'krsk';
   at: number;
@@ -23,6 +29,8 @@ export interface SnapshotCity {
   vehicles: Vehicle[];
   /** Остановки по направлениям (с прогнозами, если они были на момент среза) */
   routes: SnapshotRouteStops[];
+  /** Остановки города с регистрационными номерами и маршрутами */
+  stops: SnapshotStop[];
   boards: Record<string, StopBoard>;
 }
 
@@ -60,12 +68,17 @@ export class SnapshotProvider implements TransitProvider {
   readonly id = 'krsk-snapshot';
   readonly mode = 'live' as const;
   readonly city = 'krsk' as const;
-  readonly label = 'Онлайн · срез обновляется каждые 10 минут';
+  readonly label = 'Срез данных · обновляется каждые 10 минут';
   private opts: ProviderOptions;
   private data: SnapshotCity | null = null;
 
   constructor(opts: ProviderOptions = {}) {
     this.opts = opts;
+  }
+
+  /** Момент среза — UI показывает его, чтобы не путать с «сейчас». */
+  get snapshotAt(): number | undefined {
+    return this.data?.at;
   }
 
   private async cityData(): Promise<SnapshotCity> {
@@ -85,21 +98,28 @@ export class SnapshotProvider implements TransitProvider {
     return data.vehicles.filter((v) => v.routeId === route.id);
   }
 
-  async routeStops(route: Route): Promise<RouteStop[]> {
+  async routeStops(route: Route, direction = 'A'): Promise<RouteStop[]> {
     try {
       const data = await this.cityData();
       const hit = data.routes.find((r) => r.routeId === route.id);
-      const live = hit?.directions?.A;
+      const live = hit?.directions?.[direction];
       if (live?.length) return live;
     } catch {
       /* без снапшота показываем каталог */
     }
-    return krkStaticStops(route.id);
+    return krkStaticStops(route.id, direction);
   }
 
   async stops(query?: string): Promise<Stop[]> {
     const q = (query ?? '').trim().toLowerCase();
-    const all = krkStopsIndex();
+    let all: Stop[] = [];
+    try {
+      const data = await this.cityData();
+      all = data.stops ?? [];
+    } catch {
+      /* без среза — каталог */
+    }
+    if (!all.length) all = krkStopsIndex();
     return q ? all.filter((s) => s.name.toLowerCase().includes(q)) : all;
   }
 
@@ -108,6 +128,28 @@ export class SnapshotProvider implements TransitProvider {
       const data = await this.cityData();
       const board = data.boards[stop.id];
       if (board) return board;
+      // среза нет — считаем табло по остановкам маршрутов из того же среза
+      const entries = [];
+      for (const rs of data.routes) {
+        for (const [dir, list] of Object.entries(rs.directions)) {
+          const hit = list.find((s) => s.name === stop.name);
+          if (!hit?.eta?.minutes) continue;
+          const route = krkAllRoutes().find((r) => r.id === rs.routeId);
+          if (!route) continue;
+          entries.push({
+            routeId: route.id,
+            routeNumber: route.number,
+            kind: route.kind,
+            minutes: hit.eta.minutes,
+            time: hit.eta.time,
+            direction: dir,
+          });
+        }
+      }
+      entries.sort((a, b) => a.minutes - b.minutes);
+      if (entries.length) {
+        return { stopId: stop.id, stopName: stop.name, entries: entries.slice(0, 24), fetchedAt: data.at };
+      }
     } catch {
       /* пустое табло ниже */
     }

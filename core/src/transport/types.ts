@@ -124,6 +124,8 @@ export interface Stop {
   name: string;
   /** Маршруты, которые проходят через остановку (ключи `bus:85`) */
   routes?: string[];
+  /** Регистрационные номера остановки в источнике (у разных маршрутов бывают разные) */
+  regnums?: number[];
 }
 
 export interface StopBoardEntry {
@@ -135,6 +137,8 @@ export interface StopBoardEntry {
   time?: string;
   /** Направление (конечная), если известно */
   direction?: string;
+  /** Точного прогноза нет — маршрут известен, время по расписанию */
+  timetable?: boolean;
 }
 
 export interface StopBoard {

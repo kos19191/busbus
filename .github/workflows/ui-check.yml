@@ -34,10 +34,14 @@ jobs:
         working-directory: web
         run: npm run build
 
-      - name: Live sources check
+      - name: Parser checks (offline)
+        working-directory: core
+        run: node ./scripts/check-parsers.mjs
+
+      - name: Live source check (network, informational)
         working-directory: web
         continue-on-error: true
-        run: node ./scripts/lib-check.mjs all
+        run: node ./scripts/lib-check.mjs
 
       - name: Smoke test with puppeteer
         working-directory: web
@@ -48,9 +52,10 @@ jobs:
           sleep 4
           # живой режим в браузере читает снапшот из ветки ci/live (снят live.yml);
           # для проверки подсовываем локальную копию файла
-          if curl -fsSL -o ../ci/shots/snapshot-nsk.json \
-            "https://raw.githubusercontent.com/kos19191/busbus/ci/live/data/live/nsk.json"; then
-            BUSBUS_SNAPSHOT_LOCAL=../ci/shots/snapshot-nsk.json SHOT_LIVE=1 node ./scripts/screenshot.mjs
+          mkdir -p ../ci/shots
+          if curl -fsSL -o ../ci/shots/snapshot-krsk.json \
+            "https://raw.githubusercontent.com/kos19191/busbus/ci/live/data/live/krsk.json"; then
+            BUSBUS_SNAPSHOT_LOCAL=../ci/shots/snapshot-krsk.json SHOT_LIVE=1 node ./scripts/screenshot.mjs
           else
             node ./scripts/screenshot.mjs
           fi

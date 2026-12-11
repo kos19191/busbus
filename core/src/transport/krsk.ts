@@ -79,12 +79,6 @@ interface KrkPayload {
   carrierslist?: string[];
 }
 
-const KIND_BY_SUFFIX: [RegExp, TransportKind][] = [
-  [/т$/, 'trolley'],
-  [/тр$/, 'tram'],
-  [/э$/, 'electro'],
-];
-
 export function krkKindOf(number: string): TransportKind {
   const s = number.trim().toLowerCase();
   if (s.endsWith('тр')) return 'tram';
@@ -132,35 +126,37 @@ export function krkCatalogEntry(id: string): KrkRouteCatalogEntry | undefined {
 }
 
 /** Остановки маршрута по порядку — из каталога, сразу и без сети. */
-export function krkStaticStops(routeId: string): RouteStop[] {
+export function krkStaticStops(routeId: string, direction = 'A'): RouteStop[] {
   const entry = krkCatalogEntry(routeId);
   if (!entry) return [];
-  const list = entry.stops.A ?? Object.values(entry.stops)[0] ?? [];
+  const list = entry.stops[direction] ?? entry.stops.A ?? Object.values(entry.stops)[0] ?? [];
   return list.map((s) => ({ name: s.name, regnum: s.regnum }));
 }
 
-/** Все остановки города: имя → маршруты через неё. */
+/**
+ * Все остановки города, сгруппированные по названию: у портала одна и та же
+ * остановка в разных направлениях и маршрутах идёт с разными `regnum`,
+ * но названием её и узнают. Номера собираем в `regnums` — по ним строится табло.
+ */
 export function krkStopsIndex(): Stop[] {
   const byName = new Map<string, Stop>();
   for (const entry of KRK_CATALOG.routes) {
-    const seen = new Set<string>();
     for (const list of Object.values(entry.stops)) {
       for (const stop of list) {
         const name = stop.name.trim();
-        if (!name || seen.has(name)) continue;
-        seen.add(name);
-        const id = `stop:${name}`;
+        if (!name) continue;
         let hit = byName.get(name);
         if (!hit) {
-          hit = { id, name, routes: [] };
+          hit = { id: `stop:${name}`, name, routes: [], regnums: [] };
           byName.set(name, hit);
         }
         const routeId = `${entry.kind}:${entry.number}`;
         if (hit.routes && !hit.routes.includes(routeId)) hit.routes.push(routeId);
+        if (stop.regnum !== undefined && hit.regnums && !hit.regnums.includes(stop.regnum)) hit.regnums.push(stop.regnum);
       }
     }
   }
-  return [...byName.values()];
+  return [...byName.values()].sort((a, b) => a.name.localeCompare(b.name, 'ru'));
 }
 
 export interface KrskParsedRoute {
@@ -323,11 +319,11 @@ export class KrskProvider implements TransitProvider {
   }
 
   /** Остановки маршрута офлайн; живой ответ может дополнить прогнозы. */
-  async routeStops(route: Route): Promise<RouteStop[]> {
-    const base = krkStaticStops(route.id);
+  async routeStops(route: Route, direction = 'A'): Promise<RouteStop[]> {
+    const base = krkStaticStops(route.id, direction);
     try {
       const parsed = await this.fetchRaw(route);
-      const live = parsed.stops.A ?? Object.values(parsed.stops)[0];
+      const live = parsed.stops[direction];
       if (!live?.length) return base;
       return live.map((s, i) => ({ ...base[i], ...s, name: s.name || base[i]?.name || '' }));
     } catch {
@@ -342,42 +338,45 @@ export class KrskProvider implements TransitProvider {
   }
 
   /**
-   * Табло остановки. Портал отдаёт WAP-страницу с прогнозами; HTML разбираем
-   * мягко — если разметка изменилась, показываем пустое состояние, а не ошибку.
+   * Табло остановки. Публичного JSON-табло портал не отдаёт, поэтому прогнозы
+   * собираем из ответов по маршрутам: у каждого маршрута в `ts_line` есть строка
+   * этой остановки с временем прибытия (`st_arrive`). Так табло показывает ровно
+   * те же данные, что и экран маршрута, и не зависит от чужой HTML-разметки.
    */
   async stopBoard(stop: Stop): Promise<StopBoard> {
-    const regnum = /^\d+$/.test(stop.id.replace(/^stop:/, '')) ? stop.id.replace(/^stop:/, '') : undefined;
-    if (regnum) {
-      const url = `${KRK_BASE}/informing/wap/online/?st_id=${encodeURIComponent(regnum)}`;
-      const res = await httpGet(withProxy(url), { timeoutMs: this.opts.timeoutMs ?? 15_000 });
-      if (res.status !== 200) throw new Error(`табло: HTTP ${res.status}`);
-      return parseKrkStopBoard(res.text, stop);
+    const routeIds = new Set(stop.routes ?? []);
+    const routes = krkAllRoutes().filter((r) => (routeIds.size ? routeIds.has(r.id) : true));
+    const regnums = new Set((stop.regnums ?? []).map(String));
+    const sameStop = (s: RouteStop) =>
+      s.regnum !== undefined && regnums.size ? regnums.has(String(s.regnum)) : s.name === stop.name;
+    const entries: StopBoardEntry[] = [];
+    const BATCH = 4;
+    for (let i = 0; i < routes.length; i += BATCH) {
+      const chunk = routes.slice(i, i + BATCH);
+      const results = await Promise.allSettled(chunk.map((r) => this.fetchRaw(r)));
+      results.forEach((res, k) => {
+        const route = chunk[k];
+        if (res.status !== 'fulfilled') return;
+        const parsed = res.value;
+        for (const [dir, list] of Object.entries(parsed.stops)) {
+          for (const s of list) {
+            if (!sameStop(s)) continue;
+            if (s.eta?.minutes === undefined) continue;
+            entries.push({
+              routeId: route.id,
+              routeNumber: route.number,
+              kind: route.kind,
+              minutes: s.eta.minutes,
+              time: s.eta.time,
+              direction: dir === 'A' ? parsed.directions.A?.last : parsed.directions.B?.last,
+            });
+            break;
+          }
+        }
+      });
     }
-    return { stopId: stop.id, stopName: stop.name, entries: [], fetchedAt: Date.now() };
+    entries.sort((a, b) => a.minutes - b.minutes);
+    return { stopId: stop.id, stopName: stop.name, entries: entries.slice(0, 24), fetchedAt: Date.now() };
   }
 }
 
-/** Грубый разбор WAP-табло: ищем пары «маршрут → минут». */
-export function parseKrkStopBoard(html: string, stop: Stop): StopBoard {
-  const entries: StopBoardEntry[] = [];
-  const text = html.replace(/<script[\s\S]*?<\/script>/gi, ' ').replace(/<[^>]+>/g, '\n').replace(/&nbsp;/g, ' ');
-  const lines = text.split('\n').map((s) => s.trim()).filter(Boolean);
-  for (let i = 0; i < lines.length && entries.length < 40; i++) {
-    const minMatch = /^(\d{1,3})\s*(?:мин|минуты?)\b/i.exec(lines[i]);
-    if (!minMatch) continue;
-    const prev = lines[i - 1] ?? '';
-    const routeMatch = /(\d{1,3}\s?(?:тр|т|э)?)/i.exec(prev);
-    if (!routeMatch) continue;
-    const number = routeMatch[1].replace(/\s+/g, '');
-    entries.push({
-      routeId: `${krkKindOf(number)}:${number}`,
-      routeNumber: number,
-      kind: krkKindOf(number),
-      minutes: parseInt(minMatch[1], 10),
-      time: lines[i + 1] && /^\d{1,2}:\d{2}$/.test(lines[i + 1]) ? lines[i + 1] : undefined,
-    });
-  }
-  return { stopId: stop.id, stopName: stop.name, entries, fetchedAt: Date.now() };
-}
-
-export { KIND_BY_SUFFIX };
