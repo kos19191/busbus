@@ -132,6 +132,26 @@ const liveScenario = {
   },
 };
 
+const liveBoardScenario = {
+  name: 'mobile-live-board',
+  viewport: { width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true },
+  init: () => {
+    const raw = localStorage.getItem('busbus.settings.v2');
+    const base = raw ? JSON.parse(raw) : { theme: 'dark' };
+    localStorage.setItem('busbus.settings.v2', JSON.stringify({ ...base, mode: 'live' }));
+  },
+  steps: async (page) => {
+    await clickTab(page, 1);
+    await page.waitForSelector('.sheet__body button.row', { timeout: 25000 }).catch(() => {});
+    await new Promise((r) => setTimeout(r, 1500));
+    await page.evaluate(() => {
+      const row = document.querySelector('.sheet__body button.row');
+      if (row) row.click();
+    });
+    await new Promise((r) => setTimeout(r, 2500));
+  },
+};
+
 const demoScenario = {
   name: 'mobile-demo-route',
   viewport: { width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true },
@@ -158,7 +178,7 @@ const browser = await puppeteer.launch({
 const all = [
   ...scenarios,
   demoScenario,
-  ...(process.env.SHOT_LIVE ? [liveScenario] : []),
+  ...(process.env.SHOT_LIVE ? [liveScenario, liveBoardScenario] : []),
 ];
 
 const report = [];

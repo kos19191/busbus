@@ -39,8 +39,6 @@ mkdirSync(outDir, { recursive: true });
 
 /** Портал может отвечать медленно: параллелим по 4 запроса. */
 const CONCURRENCY = 4;
-/** Табло собираем не для всех остановок — файл должен оставаться лёгким. */
-const MAX_BOARDS = 120;
 
 async function main() {
   const mod = await import('file://' + bundle);
@@ -90,18 +88,9 @@ async function main() {
     if (vehicles.length >= 1200) break;
   }
 
-  // Табло: собираем по остановкам, через которые идёт больше всего маршрутов,
-  // чтобы срез не разросся (каждое табло — это запросы по всем маршрутам).
+  // Табло отдельно не собираем: в срезе уже есть остановки маршрутов с прогнозами,
+  // а SnapshotProvider считает табло из них. Это экономит сотни запросов к порталу.
   const boards = {};
-  const popular = [...stops].sort((a, b) => (b.routes?.length ?? 0) - (a.routes?.length ?? 0)).slice(0, MAX_BOARDS);
-  for (const stop of popular) {
-    try {
-      const board = await provider.stopBoard(stop);
-      if (board.entries.length) boards[stop.id] = board;
-    } catch {
-      /* отдельная остановка могла не ответить */
-    }
-  }
 
   const payload = {
     at: Date.now(),
@@ -121,7 +110,7 @@ async function main() {
   writeFileSync(path.join(outDir, 'snapshot.json'), JSON.stringify(payload));
   console.log(
     `krsk: маршрутов ${routes.length}, машин ${vehicles.length}, ` +
-      `с остановками ${routeStops.length}, остановок ${stops.length}, табло ${Object.keys(boards).length}`,
+      `с остановками ${routeStops.length}, остановок ${stops.length}`,
   );
 }
 
