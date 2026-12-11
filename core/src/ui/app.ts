@@ -125,6 +125,7 @@ export class BusApp {
     this.staleSince = undefined;
     this.lastUpdate = undefined;
     this.renderTabbar();
+    this.renderTopbar();
     this.renderSheet();
     void this.loadStops(route);
     await this.refresh(true);
@@ -199,6 +200,7 @@ export class BusApp {
     this.selectedVehicleId = null;
     this.stops = [];
     this.vehicles = [];
+    this.renderTopbar();
     this.renderSheet();
   }
 
@@ -436,8 +438,8 @@ export class BusApp {
           selectedVehicleId: this.selectedVehicleId,
           from: route.from ?? '',
           to: route.to ?? route.number,
-          dirFrom: krkStaticStops(route.id, 'B')[0]?.name ?? route.to ?? '',
-          dirTo: krkStaticStops(route.id, 'A')[0]?.name ?? route.from ?? '',
+          dirTo: lastStopName(route.id, 'A') ?? route.to ?? '',
+          dirFrom: lastStopName(route.id, 'B') ?? route.from ?? '',
         }),
       );
     }
@@ -757,6 +759,12 @@ export class BusApp {
     }
     return out.slice(0, 6);
   }
+}
+
+/** Конечная остановка направления — то, куда едет машина. */
+function lastStopName(routeId: string, direction: 'A' | 'B'): string | undefined {
+  const list = krkStaticStops(routeId, direction);
+  return list[list.length - 1]?.name;
 }
 
 function timeText(ts?: number): string {
