@@ -30,6 +30,7 @@ jobs:
           node-version: 20
       - name: Build catalog
         run: node scripts/krsk-catalog.mjs
+
       - name: Commit catalog
         run: |
           git config user.name "Arena Agent"
