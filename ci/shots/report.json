@@ -1,0 +1,92 @@
+[
+  {
+    "name": "mobile-routes",
+    "title": "BusBus — транспорт Красноярска",
+    "stops": 0,
+    "vehicles": 0,
+    "tiles": 69,
+    "tabs": 3,
+    "logs": []
+  },
+  {
+    "name": "mobile-route",
+    "title": "BusBus — транспорт Красноярска",
+    "stops": 66,
+    "vehicles": 0,
+    "tiles": 0,
+    "tabs": 3,
+    "logs": []
+  },
+  {
+    "name": "mobile-route-vehicles",
+    "title": "BusBus — транспорт Красноярска",
+    "stops": 19,
+    "vehicles": 0,
+    "tiles": 0,
+    "tabs": 3,
+    "logs": []
+  },
+  {
+    "name": "mobile-stops",
+    "title": "BusBus — транспорт Красноярска",
+    "stops": 0,
+    "vehicles": 0,
+    "tiles": 0,
+    "tabs": 3,
+    "logs": []
+  },
+  {
+    "name": "mobile-board",
+    "title": "BusBus — транспорт Красноярска",
+    "stops": 0,
+    "vehicles": 0,
+    "tiles": 7,
+    "tabs": 3,
+    "logs": []
+  },
+  {
+    "name": "mobile-settings",
+    "title": "BusBus — транспорт Красноярска",
+    "stops": 0,
+    "vehicles": 0,
+    "tiles": 0,
+    "tabs": 3,
+    "logs": []
+  },
+  {
+    "name": "desktop-route",
+    "title": "BusBus — транспорт Красноярска",
+    "stops": 66,
+    "vehicles": 0,
+    "tiles": 0,
+    "tabs": 3,
+    "logs": []
+  },
+  {
+    "name": "mobile-demo-route",
+    "title": "BusBus — транспорт Красноярска",
+    "stops": 66,
+    "vehicles": 4,
+    "tiles": 0,
+    "tabs": 3,
+    "logs": []
+  },
+  {
+    "name": "mobile-live-route",
+    "title": "BusBus — транспорт Красноярска",
+    "stops": 66,
+    "vehicles": 0,
+    "tiles": 0,
+    "tabs": 3,
+    "logs": []
+  },
+  {
+    "name": "mobile-live-board",
+    "title": "BusBus — транспорт Красноярска",
+    "stops": 0,
+    "vehicles": 0,
+    "tiles": 7,
+    "tabs": 3,
+    "logs": []
+  }
+]
