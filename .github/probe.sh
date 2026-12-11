@@ -474,4 +474,7 @@ curl -sS -m 30 -b cj.txt "https://mu-kgt.ru/informing/wap/online/" -o on.html ||
 wc -c on.html
 grep -oE 'action=[A-Za-z_]+|url:\s*"[^"]+"|\$\.(ajax|get|post)\([^)]{0,80}' on.html | head -20 || true
 grep -oE '[a-zA-Z_]+\.php[^"'"'"' ]*' on.html | sort -u | head -20 || true
+say "KRK CATALOG"
+node scripts/krsk-catalog.mjs || true
+
 say "DONE"

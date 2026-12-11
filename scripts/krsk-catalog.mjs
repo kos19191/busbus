@@ -1,0 +1,165 @@
+/**
+ * Собирает справочник маршрутов Красноярска из официального WAP-портала
+ * mu-kgt.ru и кладёт его в core/src/data/krsk-routes.json.
+ *
+ * Зачем офлайн-каталог: портал не отдаёт список остановок города отдельным
+ * запросом, а тянет их только вместе с данными по конкретному маршруту.
+ * Чтобы экран «остановки по порядку» открывался мгновенно и работал
+ * без сети (а веб-версия не страдала от CORS), порядок остановок всех
+ * маршрутов собирается заранее в CI и вшивается в приложение.
+ *
+ * Запускается workflow `.github/workflows/krsk-catalog.yml` (обновление
+ * раз в месяц) и вручную: `node scripts/krsk-catalog.mjs`.
+ */
+import { mkdirSync, writeFileSync, existsSync, readFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const outFile = path.join(root, 'core', 'src', 'data', 'krsk-routes.json');
+
+const BASE = 'https://mu-kgt.ru/informing/wap/marsh/';
+
+/** Транспорт города с суффиксами портала: «т» — троллейбус, «тр» — трамвай, «э» — электробус. */
+const TYPES = [
+  {
+    kind: 'bus',
+    numbers: [
+      '2', '3', '5', '6', '7', '8', '9', '10', '11', '12', '14', '18', '19', '21', '22', '23',
+      '26', '27', '30', '31', '33', '36', '37', '38', '39', '43', '49', '50', '52', '55', '56',
+      '58', '59', '60', '61', '63', '64', '65', '66', '67', '69', '70', '71', '73', '77', '78',
+      '80', '81', '83', '85', '87', '88', '90', '92', '94', '95', '98', '99',
+    ],
+  },
+  { kind: 'trolley', numbers: ['4т', '5т', '6т', '13т', '15т'] },
+  { kind: 'tram', numbers: ['2тр', '4тр', '5тр', '6тр', '7тр'] },
+  { kind: 'electro', numbers: ['1э'] },
+];
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function fetchRoute(query) {
+  const url = `${BASE}?m=${encodeURIComponent(query)}&action=getMarshData`;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 25_000);
+  try {
+    const res = await fetch(url, {
+      signal: ctrl.signal,
+      headers: { Accept: 'application/json, */*', 'User-Agent': 'BusBus-catalog/1.0' },
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const text = await res.text();
+    return JSON.parse(text.replace(/^\uFEFF/, ''));
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+const previous = existsSync(outFile) ? JSON.parse(readFileSync(outFile, 'utf8')) : { routes: [] };
+const previousByKey = new Map(previous.routes.map((r) => [`${r.kind}:${r.number}`, r]));
+
+const routes = [];
+const failures = [];
+
+for (const type of TYPES) {
+  for (const number of type.numbers) {
+    const query = number;
+    try {
+      const raw = await fetchRoute(query);
+      const directions = {};
+      for (const [dir, info] of Object.entries(raw.directions ?? {})) {
+        directions[dir] = { first: info.first ?? '', last: info.last ?? '' };
+      }
+      const stops = {};
+      for (const [dir, rows] of Object.entries(raw.ts_line ?? {})) {
+        if (!Array.isArray(rows)) continue;
+        stops[dir] = rows
+          .filter((row) => row && row.obj === 'stop' && String(row.st_title ?? '').trim())
+          .map((row) => ({ name: String(row.st_title).trim(), regnum: row.st_regnum }));
+      }
+      const count = Object.values(stops).reduce((s, list) => s + list.length, 0);
+      if (!count) throw new Error('пустой список остановок');
+      routes.push({
+        kind: type.kind,
+        number,
+        title: String(raw.marsh_title ?? number),
+        carrier: Array.isArray(raw.carrierslist) ? String(raw.carrierslist[0] ?? '') : '',
+        directions,
+        stops,
+      });
+      const a = stops.A?.length ?? 0;
+      const b = stops.B?.length ?? 0;
+      console.log(`${type.kind} ${number}: A ${a}, B ${b}`);
+    } catch (e) {
+      failures.push(`${type.kind} ${number}: ${e.message}`);
+      console.log(`${type.kind} ${number}: ошибка (${e.message}) — пробуем повторить`);
+      await sleep(1200);
+      try {
+        const raw = await fetchRoute(query);
+        const stops = {};
+        for (const [dir, rows] of Object.entries(raw.ts_line ?? {})) {
+          if (!Array.isArray(rows)) continue;
+          stops[dir] = rows
+            .filter((row) => row && row.obj === 'stop' && String(row.st_title ?? '').trim())
+            .map((row) => ({ name: String(row.st_title).trim(), regnum: row.st_regnum }));
+        }
+        const count = Object.values(stops).reduce((s, list) => s + list.length, 0);
+        if (!count) throw new Error('пустой список остановок');
+        routes.push({
+          kind: type.kind,
+          number,
+          title: String(raw.marsh_title ?? number),
+          carrier: Array.isArray(raw.carrierslist) ? String(raw.carrierslist[0] ?? '') : '',
+          directions: Object.fromEntries(
+            Object.entries(raw.directions ?? {}).map(([d, i]) => [d, { first: i.first ?? '', last: i.last ?? '' }]),
+          ),
+          stops,
+        });
+        console.log(`${type.kind} ${number}: повтор удался`);
+      } catch (e2) {
+        failures.push(`${type.kind} ${number}: повтор — ${e2.message}`);
+        console.log(`${type.kind} ${number}: повтор не удался (${e2.message})`);
+      }
+    }
+    await sleep(250);
+  }
+}
+
+// если маршрут не ответил, но он был в прошлом каталоге — оставляем старое описание
+for (const fail of failures) {
+  const [kind, number] = fail.split(':')[0].split(' ');
+  const key = `${kind}:${number}`;
+  if (!routes.some((r) => `${r.kind}:${r.number}` === key) && previousByKey.has(key)) {
+    routes.push(previousByKey.get(key));
+    console.log(`${key}: взят из прошлого каталога`);
+  }
+}
+
+if (!routes.length) {
+  console.error('Не собрано ни одного маршрута — файл не обновляем');
+  process.exit(1);
+}
+
+routes.sort((a, b) => {
+  const order = ['tram', 'trolley', 'bus', 'electro'];
+  const ka = order.indexOf(a.kind) - order.indexOf(b.kind);
+  if (ka) return ka;
+  const na = parseInt(a.number, 10) || 0;
+  const nb = parseInt(b.number, 10) || 0;
+  return na - nb || a.number.localeCompare(b.number, 'ru');
+});
+
+const payload = {
+  at: new Date().toISOString(),
+  source: 'mu-kgt.ru · getMarshData',
+  routes,
+};
+mkdirSync(path.dirname(outFile), { recursive: true });
+writeFileSync(outFile, JSON.stringify(payload, null, 1) + '\n');
+
+console.log(`\nЗаписано ${routes.length} маршрутов → ${path.relative(root, outFile)}`);
+if (failures.length) {
+  console.log('Проблемные маршруты:');
+  for (const f of failures) console.log('  ' + f);
+  if (failures.length > 10) process.exitCode = 1;
+}
