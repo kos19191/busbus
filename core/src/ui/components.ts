@@ -100,6 +100,8 @@ export interface LineViewOptions {
   onStop: (stop: RouteStop) => void;
   onVehicle: (vehicle: Vehicle) => void;
   selectedVehicleId?: string | null;
+  /** Сколько машин идёт в обратную сторону (их показываем тоже, но серее) */
+  otherCount?: number;
   /** Начальная остановка направления A (для подписи «туда») */
   from: string;
   /** Конечная остановка направления A (для подписи «обратно») */
@@ -111,7 +113,7 @@ export interface LineViewOptions {
 }
 
 export function lineView(opts: LineViewOptions): HTMLElement {
-  const { stops, vehicles, direction, directionCount, onDirection, onStop, onVehicle, selectedVehicleId, to, dirFrom, dirTo } = opts;
+  const { stops, vehicles, direction, directionCount, onDirection, onStop, onVehicle, selectedVehicleId, to, dirFrom, dirTo, otherCount = 0 } = opts;
   const root = h('div', { class: 'line' });
 
   // Переключатель направления
@@ -134,11 +136,14 @@ export function lineView(opts: LineViewOptions): HTMLElement {
   );
 
   if (directionCount > 1 && vehicles.length) {
+    const own = vehicles.filter((v) => v.direction === direction).length;
+    const other = otherCount;
     root.append(
       h(
         'div',
         { class: 'line__meta' },
-        `${vehicles.length} ${plural(vehicles.length, 'машина', 'машины', 'машин')} на этом направлении`,
+        `${vehicles.length} ${plural(vehicles.length, 'машина', 'машины', 'машин')} на линии` +
+          (own || other ? ` · ${own} в эту сторону, ${other} в обратную` : ''),
       ),
     );
   }
@@ -148,9 +153,14 @@ export function lineView(opts: LineViewOptions): HTMLElement {
     return root;
   }
 
+  // Позиции машин считаем в терминах выбранного направления: у обратного
+  // номер остановки зеркалится, иначе машина «уезжает» в конец схемы.
   const byIndex = new Map<number, Vehicle[]>();
+  const total = stops.length;
   for (const v of vehicles) {
-    const idx = Math.min(Math.max(0, v.stopIndex), stops.length);
+    const otherWay = v.direction !== direction && !v.atEndstop;
+    const raw = Math.min(Math.max(0, v.stopIndex), total);
+    const idx = otherWay ? Math.max(0, total - raw) : raw;
     byIndex.set(idx, [...(byIndex.get(idx) ?? []), v]);
   }
   const atEndstop = vehicles.filter((v) => v.atEndstop);
@@ -162,7 +172,9 @@ export function lineView(opts: LineViewOptions): HTMLElement {
       h(
         'div',
         { class: 'line__start' },
-        ...(head.length ? head.map((v) => vehiclePill(v, false, () => onVehicle(v), v.id === selectedVehicleId)) : []),
+        ...(head.length
+          ? head.map((v) => vehiclePill(v, false, () => onVehicle(v), v.id === selectedVehicleId, v.direction !== direction))
+          : []),
         ...(atEndstop.length ? atEndstop.map((v) => vehiclePill(v, true, () => onVehicle(v), v.id === selectedVehicleId)) : []),
       ),
     );
@@ -187,7 +199,7 @@ export function lineView(opts: LineViewOptions): HTMLElement {
         h(
           'div',
           { class: 'line__vehicles' },
-          ...here.map((v) => vehiclePill(v, false, () => onVehicle(v), v.id === selectedVehicleId)),
+          ...here.map((v) => vehiclePill(v, false, () => onVehicle(v), v.id === selectedVehicleId, v.direction !== direction)),
         ),
       );
     }
@@ -197,20 +209,28 @@ export function lineView(opts: LineViewOptions): HTMLElement {
   return root;
 }
 
-function vehiclePill(v: Vehicle, atEndstop: boolean, onClick: () => void, selected: boolean): HTMLElement {
+function vehiclePill(
+  v: Vehicle,
+  atEndstop: boolean,
+  onClick: () => void,
+  selected: boolean,
+  otherWay = false,
+): HTMLElement {
   const label = [v.routeNumber, v.label ? `№${v.label}` : ''].filter(Boolean).join(' ');
   return h(
     'button',
     {
-      class: `veh${selected ? ' veh--active' : ''}${atEndstop ? ' veh--end' : ''}`,
+      class: `veh${selected ? ' veh--active' : ''}${atEndstop ? ' veh--end' : ''}${otherWay ? ' veh--other' : ''}`,
       type: 'button',
       style: { '--kind': KIND_COLOR[v.kind] } as unknown as Record<string, string>,
       onClick,
+      title: v.note ?? undefined,
     },
-    h('span', { class: 'veh__icon' }, atEndstop ? '🏁' : '🚌'),
+    h('span', { class: 'veh__icon' }, atEndstop ? '🏁' : otherWay ? '↩' : '🚌'),
     h('span', { class: 'veh__num' }, label),
     v.meters !== undefined ? h('span', { class: 'veh__dist' }, `${v.meters} м`) : null,
     atEndstop ? h('span', { class: 'veh__dist' }, 'конечная') : null,
+    otherWay ? h('span', { class: 'veh__dist' }, 'обратно') : null,
     v.model ? h('span', { class: 'veh__model' }, v.model) : null,
   );
 }

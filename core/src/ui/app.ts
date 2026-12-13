@@ -68,6 +68,7 @@ export class BusApp {
 
   mount(root: HTMLElement): void {
     this.applyTheme();
+    this.installHistory();
     root.innerHTML = '';
     const topbar = h('div', { class: 'topbar' });
     const sheet = h('section', { class: 'sheet', 'aria-live': 'polite' });
@@ -84,6 +85,104 @@ export class BusApp {
       if (document.hidden) this.stopPolling();
       else if (this.view === 'route') this.startPolling();
     });
+  }
+
+  /**
+   * Системная кнопка «Назад» (жест в Android и кнопка браузера) должна
+   * возвращать по экранам приложения, а не закрывать его.
+   *
+   * В WebView Android «назад» сначала идёт в history.back(), а close() вызывается
+   * только когда история пуста (см. MainActivity). Поэтому каждый внутренний
+   * экран кладём в историю: так жест работает штатно и в браузере, и в APK.
+   */
+  private installHistory(): void {
+    const startState = { busbus: this.screenKey() };
+    try {
+      history.replaceState(startState, '');
+    } catch {
+      /* в некоторых WebView history может быть недоступна */
+    }
+    window.addEventListener('popstate', () => {
+      this.backFromHistory();
+    });
+
+    // Мостик для Android: нативная кнопка «Назад» спрашивает, есть ли куда
+    // вернуться, и только с корневого экрана закрывает приложение.
+    const bridge = window as unknown as {
+      busbusCanGoBack?: () => boolean;
+      busbusGoBack?: () => void;
+    };
+    bridge.busbusCanGoBack = () => this.canGoBack();
+    bridge.busbusGoBack = () => this.goBack();
+  }
+
+  /** Есть ли внутренний экран, на который вернёт «Назад». */
+  private canGoBack(): boolean {
+    if (this.tab === 'stops' && this.board) return true;
+    if (this.tab === 'routes' && (this.view === 'route' || this.view === 'vehicle')) return true;
+    return this.tab !== 'routes';
+  }
+
+  /** Ключ текущего экрана — по нему отличаем «свой» переход от внешнего. */
+  private screenKey(): string {
+    if (this.tab === 'settings') return 'settings';
+    if (this.tab === 'stops') return this.board ? `board:${this.board.stopId}` : 'stops';
+    if (this.view === 'vehicle') return `route:${this.selected.route?.id ?? ''}:vehicle`;
+    if (this.view === 'route') return `route:${this.selected.route?.id ?? ''}`;
+    return 'routes';
+  }
+
+  /** Положить новый экран в историю, чтобы «Назад» вернул на предыдущий. */
+  private pushScreen(): void {
+    try {
+      history.pushState({ busbus: this.screenKey() }, '');
+    } catch {
+      /* не критично */
+    }
+  }
+
+  /**
+   * Кнопка «‹» в шапке. Если мы сами добавляли экран в историю — идём через
+   * history.back(), чтобы жест и кнопка не расходились. Иначе откатываемся локально.
+   */
+  private goBack(): void {
+    try {
+      const state = history.state as { busbus?: string } | null;
+      if (state?.busbus && state.busbus === this.screenKey() && history.length > 1) {
+        history.back();
+        return;
+      }
+    } catch {
+      /* history недоступна — ниже локальный откат */
+    }
+    this.backFromHistory();
+  }
+
+  /** Вернуться на один экран назад — общая логика для history.back и кнопок ‹. */
+  private backFromHistory(): void {
+    if (this.tab === 'stops' && this.board) {
+      this.board = null;
+      this.renderSheet();
+      return;
+    }
+    if (this.tab === 'routes' && this.view === 'vehicle') {
+      this.view = 'route';
+      this.selectedVehicleId = null;
+      this.renderSheet();
+      return;
+    }
+    if (this.tab === 'routes' && this.view === 'route') {
+      this.backToRoutes(false);
+      return;
+    }
+    if (this.tab !== 'routes') {
+      this.tab = 'routes';
+      this.board = null;
+      this.view = this.selected.route ? 'route' : 'list';
+      this.renderTabbar();
+      this.renderTopbar();
+      this.renderSheet();
+    }
   }
 
   // ---------- провайдер и данные ----------
@@ -128,6 +227,7 @@ export class BusApp {
     this.renderTabbar();
     this.renderTopbar();
     this.renderSheet();
+    this.pushScreen();
     void this.loadStops(route);
     await this.refresh(true);
     this.startPolling();
@@ -194,7 +294,7 @@ export class BusApp {
     }
   }
 
-  private backToRoutes(): void {
+  private backToRoutes(push = true): void {
     this.stopPolling();
     this.selected = { ...this.selected, route: null, status: 'idle' };
     this.view = 'list';
@@ -203,6 +303,7 @@ export class BusApp {
     this.vehicles = [];
     this.renderTopbar();
     this.renderSheet();
+    if (push) this.pushScreen();
   }
 
   // ---------- топбар ----------
@@ -230,7 +331,7 @@ export class BusApp {
           { class: 'searchbar searchbar--route' },
           h(
             'button',
-            { class: 'icon-btn', type: 'button', 'aria-label': 'Назад к маршрутам', title: 'Все маршруты', onClick: () => this.backToRoutes() },
+            { class: 'icon-btn', type: 'button', 'aria-label': 'Назад к маршрутам', title: 'Все маршруты', onClick: () => this.goBack() },
             '‹',
           ),
           h(
@@ -298,12 +399,14 @@ export class BusApp {
             type: 'button',
             onClick: () => {
               if (t.id === 'stops' && !this.stopsLoaded) void this.loadCityStops();
+              const changed = this.tab !== t.id;
               this.tab = t.id;
               this.view = t.id === 'routes' && this.selected.route ? 'route' : 'list';
               this.board = null;
               this.renderTabbar();
               this.renderTopbar();
               this.renderSheet();
+              if (changed) this.pushScreen();
             },
           },
           h('span', { class: 'tabbar__icon' }, t.icon),
@@ -412,13 +515,14 @@ export class BusApp {
       );
     }
 
-    const dirVehicles = this.vehicles.filter((v) => v.direction === this.direction || (v.atEndstop && this.direction === 'A'));
+    const dirVehicles = this.vehicles;
+    const otherCount = dirVehicles.filter((v) => v.direction !== this.direction && !v.atEndstop).length;
     if (this.vehiclesStatus === 'ok' && !dirVehicles.length) {
       const demo = this.store.get().mode === 'demo';
       body.append(
         noteCard(
           '🌙',
-          demo ? 'Машины ещё не выехали' : 'Машин на этом направлении сейчас нет',
+          demo ? 'Машины ещё не выехали' : 'Машин на маршруте сейчас нет',
           demo
             ? 'Подождите пару секунд — симуляция расставит машины по линии.'
             : this.staleSince
@@ -436,6 +540,7 @@ export class BusApp {
           vehicles: dirVehicles,
           direction: this.direction,
           directionCount: 2,
+          otherCount,
           onDirection: (dir) => {
             if (this.direction === dir) return;
             this.direction = dir;
@@ -449,6 +554,7 @@ export class BusApp {
             this.selectedVehicleId = v.id;
             this.view = 'vehicle';
             this.renderSheet();
+            this.pushScreen();
           },
           selectedVehicleId: this.selectedVehicleId,
           from: route.from ?? '',
@@ -482,11 +588,7 @@ export class BusApp {
     const next = list[Math.min(v.stopIndex, list.length - 1)];
     body.append(
       h('div', { class: 'sheet__head', style: { padding: '0 4px 8px' } },
-        h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Назад', onClick: () => {
-          this.view = 'route';
-          this.selectedVehicleId = null;
-          this.renderSheet();
-        } }, '‹'),
+        h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Назад', onClick: () => this.goBack() }, '‹'),
         h('div', { class: 'row__grow' }, h('h2', { class: 'sheet__title' }, 'Машина на линии')),
       ),
       vehicleCard(v, next?.name, () => next && void this.openStopBoard(next)),
@@ -535,6 +637,7 @@ export class BusApp {
     this.boardLoading = true;
     this.renderTopbar();
     this.renderSheet();
+    this.pushScreen();
     try {
       if (this.provider.stopBoard) this.board = await this.provider.stopBoard(full);
     } catch (e) {
@@ -580,10 +683,7 @@ export class BusApp {
       h(
         'div',
         { class: 'sheet__head' },
-        h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Назад', onClick: () => {
-          this.board = null;
-          this.renderSheet();
-        } }, '‹'),
+        h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Назад', onClick: () => this.goBack() }, '‹'),
         h('div', { class: 'row__grow' }, h('h2', { class: 'sheet__title' }, board.stopName), h('div', { class: 'sheet__sub' }, 'Остановочное табло')),
       ),
       body,

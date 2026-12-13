@@ -17,6 +17,7 @@ import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.webkit.ValueCallback;
 import android.widget.FrameLayout;
 
 import androidx.annotation.NonNull;
@@ -264,13 +265,33 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
+    /**
+     * Жест/кнопка «Назад».
+     *
+     * Веб-ядро кладёт внутренние экраны в history, поэтому сначала спрашиваем
+     * у страницы, есть ли куда вернуться: если да — уходим на предыдущий экран
+     * (маршрут → список маршрутов), и только с корневого выходим из приложения.
+     * Так «Назад» никогда не сворачивает приложение посреди работы.
+     */
     @Override
     public void onBackPressed() {
-        if (webView != null && webView.canGoBack()) {
-            webView.goBack();
+        if (webView == null) {
+            super.onBackPressed();
             return;
         }
-        super.onBackPressed();
+        webView.evaluateJavascript(
+                "(function(){try{return (window.busbusCanGoBack&&window.busbusCanGoBack())?'1':'0';}catch(e){return '0';}})()",
+                new ValueCallback<String>() {
+                    @Override
+                    public void onReceiveValue(String value) {
+                        boolean canGoBack = value != null && value.contains("1");
+                        if (canGoBack) {
+                            webView.evaluateJavascript("window.busbusGoBack&&window.busbusGoBack()", null);
+                        } else {
+                            finish();
+                        }
+                    }
+                });
     }
 
     @Override
