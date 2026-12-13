@@ -17,6 +17,9 @@ interface DemoRoute {
   route: Route;
   stopsA: RouteStop[];
   stopsB: RouteStop[];
+  /** Реальные пробеги между остановками, м (из каталога портала) */
+  legsA?: number[];
+  legsB?: number[];
   /** Сколько машин на линии */
   count: number;
 }
@@ -25,8 +28,13 @@ interface SimVehicle {
   id: string;
   demo: DemoRoute;
   direction: 'A' | 'B';
-  /** Позиция по направлению A в «остановочных единицах»: 0 … N-1 */
+  /**
+   * Пройденный путь по текущему направлению, в метрах от первой остановки.
+   * Раньше здесь были «остановочные единицы», из-за чего машина проезжала
+   * по 4–5 остановок за одно обновление — в жизни так не бывает.
+   */
   pos: number;
+  /** Скорость, м/с (городской автобус, с учётом остановок) */
   speed: number;
   label: string;
   model: string;
@@ -44,6 +52,70 @@ const MODELS: Record<TransportKind, string[]> = {
 };
 
 const STOP_DWELL_MS = 5000;
+
+/** Средняя скорость по перегону, м/с: ~30–35 км/ч с разгонами и светофорами */
+const CRUISE = 8.5;
+
+/**
+ * Длина перегона между остановками i и i+1.
+ *
+ * Реальные расстояния лежат в каталоге (`legs`) — они посчитаны из данных
+ * портала. Если для конкретного маршрута длин нет, берём правдоподобный
+ * перегон, но одинаковый для всех: лучше ровная оценка, чем «телепорт».
+ */
+function legOf(legs: number[] | undefined, i: number): number {
+  const fromLegs = legs?.[i];
+  return fromLegs && fromLegs > 30 ? fromLegs : FALLBACK_LEG;
+}
+
+/** Перегон по умолчанию, если длин для маршрута нет, м */
+const FALLBACK_LEG = 420;
+
+/** Длина направления: сумма перегонов (без последней остановки). */
+function directionLength(list: RouteStop[], legs: number[] | undefined): number {
+  if (list.length < 2) return 0;
+  let total = 0;
+  for (let i = 0; i < list.length - 1; i++) total += legOf(legs, i);
+  return total;
+}
+
+/** Остановки и пробеги стороны движения. */
+function sideOf(demo: DemoRoute, direction: 'A' | 'B'): { list: RouteStop[]; legs: number[] | undefined } {
+  return direction === 'A'
+    ? { list: demo.stopsA, legs: demo.legsA }
+    : { list: demo.stopsB, legs: demo.legsB };
+}
+
+/** «520 метров», «1,2 км» — как на портале, но по-русски. */
+function formatDistance(meters: number): string {
+  if (meters >= 1000) return `${(meters / 1000).toFixed(1).replace('.', ',')} км`;
+  return `${meters} ${pluralMeters(meters)}`;
+}
+
+function pluralMeters(n: number): string {
+  const mod10 = n % 10;
+  const mod100 = n % 100;
+  if (mod10 === 1 && mod100 !== 11) return 'метр';
+  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 10 || mod100 >= 20)) return 'метра';
+  return 'метров';
+}
+
+/** Индекс остановки, к которой машина едет: первая, чей путь ещё впереди. */
+function stopIndexAt(list: RouteStop[], legs: number[] | undefined, pos: number): number {
+  let acc = 0;
+  for (let i = 0; i < list.length - 1; i++) {
+    acc += legOf(legs, i);
+    if (pos < acc) return i + 1;
+  }
+  return list.length - 1;
+}
+
+/** Путь от первой остановки до остановки с индексом index, м. */
+function distanceToStop(legs: number[] | undefined, index: number): number {
+  let acc = 0;
+  for (let i = 0; i < index; i++) acc += legOf(legs, i);
+  return acc;
+}
 
 export class DemoProvider implements TransitProvider {
   readonly id = 'krsk-demo';
@@ -69,15 +141,17 @@ export class DemoProvider implements TransitProvider {
         // На каждом маршруте минимум по одной машине в каждую сторону: иначе
         // выбранное направление пустует, хотя маршрут «на линии».
         const direction = i % 2 === 1 ? 'B' : 'A';
-        const len = direction === 'A' ? demo.stopsA.length : demo.stopsB.length;
+        const { list, legs } = sideOf(demo, direction);
+        const total = directionLength(list, legs);
+        // равномерно по линии, но с разным сдвигом, чтобы машины не «слипались»
+        const share = ((Math.floor(i / 2) + 0.5 + (n % 5) * 0.12) % Math.max(1, list.length - 1)) / Math.max(1, list.length - 1);
         this.sim.push({
           id: `demo-${n}`,
           demo,
           direction,
-          // равномерно по линии, но с разным сдвигом, чтобы машины не «слипались»
-          pos: (Math.floor(i / 2) + 0.5 + (n % 5) * 0.12) % Math.max(1, len - 1),
-          // ~0,5 км/мин: перегон в 300–600 м проезжается за 30–60 с, как в жизни
-          speed: 0.28 + (i % 3) * 0.06,
+          pos: total * share,
+          // 7–9 м/с: ~100 м между обновлениями на экране — как в живом режиме
+          speed: CRUISE + ((n % 3) - 1) * 1.2,
           label: String(100 + n),
           model: MODELS[demo.route.kind][n % MODELS[demo.route.kind].length],
         });
@@ -93,26 +167,27 @@ export class DemoProvider implements TransitProvider {
     for (const v of this.sim) {
       if (v.dwellUntil && now < v.dwellUntil) continue;
       v.dwellUntil = undefined;
-      const len = v.direction === 'A' ? v.demo.stopsA.length : v.demo.stopsB.length;
-      if (len < 2) continue;
-      v.pos += v.speed * dt;
-      if (Math.abs(v.pos - Math.round(v.pos)) > 0.2) v.leaving = false;
-      if (v.pos >= len - 1) {
-        // конечная: разворот на обратное направление и выдержка
-        v.pos = 0;
-        v.direction = v.direction === 'A' ? 'B' : 'A';
-        v.leaving = false;
+      const { list, legs } = sideOf(v.demo, v.direction);
+      const total = directionLength(list, legs);
+      if (list.length < 2 || total <= 0) continue;
+
+      let next = v.pos + v.speed * dt;
+      // Следующая остановка на пути: до неё доезжаем и стоим, а не проскакиваем
+      const nextStop = stopIndexAt(list, legs, v.pos);
+      const stopAt = distanceToStop(legs, nextStop);
+      if (next >= stopAt && v.pos < stopAt - 0.5) {
+        v.pos = stopAt;
         v.dwellUntil = now + STOP_DWELL_MS;
         continue;
       }
-      // Выдержка на остановке. Раньше здесь позиция округлялась до целого,
-      // и на следующем тике расстояние до остановки было 0 < 0.03 — машина
-      // вставала навсегда. Теперь просто ждём и едем дальше с целой позиции.
-      if (!v.leaving && Math.abs(v.pos - Math.round(v.pos)) < 0.03) {
-        v.pos = Math.round(v.pos);
-        v.leaving = true;
-        v.dwellUntil = now + STOP_DWELL_MS * 0.6;
+      if (next >= total) {
+        // конечная: разворот на обратное направление и выдержка
+        v.pos = 0;
+        v.direction = v.direction === 'A' ? 'B' : 'A';
+        v.dwellUntil = now + STOP_DWELL_MS;
+        continue;
       }
+      v.pos = next;
     }
   }
 
@@ -142,13 +217,15 @@ export class DemoProvider implements TransitProvider {
   }
 
   private toVehicle(v: SimVehicle, route: Route, nowMin: number): Vehicle {
-    const list = v.direction === 'A' ? v.demo.stopsA : v.demo.stopsB;
-    const nextIndex = Math.min(list.length, Math.floor(v.pos) + 1);
-    const meters = Math.round((1 - (v.pos - Math.floor(v.pos))) * 400) + 30;
+    const { list, legs } = sideOf(v.demo, v.direction);
+    const nextIndex = stopIndexAt(list, legs, v.pos);
+    const stopAt = distanceToStop(legs, nextIndex);
+    const meters = Math.max(5, Math.round(stopAt - v.pos));
     const upcoming: Arrival[] = [];
+    let ahead = meters;
     for (let i = 0; i < 4 && nextIndex + i < list.length; i++) {
-      const metersToStop = meters + i * 420;
-      const minutes = Math.max(1, Math.round(metersToStop / 1000 / 0.32));
+      const metersToStop = ahead;
+      const minutes = Math.max(1, Math.round(metersToStop / CRUISE / 60));
       const target = nowMin + minutes;
       upcoming.push({
         stop: list[nextIndex + i].name,
@@ -156,6 +233,7 @@ export class DemoProvider implements TransitProvider {
         minutes,
         time: `${String(Math.floor(target / 60) % 24).padStart(2, '0')}:${String(target % 60).padStart(2, '0')}`,
       });
+      ahead += legOf(legs, nextIndex + i);
     }
     return {
       id: v.id,
@@ -165,7 +243,7 @@ export class DemoProvider implements TransitProvider {
       direction: v.direction,
       stopIndex: nextIndex,
       meters,
-      note: `менее ${meters} метров до «${list[Math.min(nextIndex, list.length - 1)]?.name ?? ''}»`,
+      note: `менее ${formatDistance(meters)} до «${list[Math.min(nextIndex, list.length - 1)]?.name ?? ''}»`,
       label: v.label,
       model: v.model,
       upcoming,
@@ -187,13 +265,15 @@ export class DemoProvider implements TransitProvider {
     const sameStop = (s: { name: string; regnum?: number }) => s.name === name;
     for (const demo of this.demos) {
       for (const dir of ['A', 'B'] as const) {
-        const list = dir === 'A' ? demo.stopsA : demo.stopsB;
+        const { list, legs } = sideOf(demo, dir);
         const index = list.findIndex(sameStop);
         if (index < 0) continue;
+        const total = directionLength(list, legs);
         for (const v of this.sim.filter((x) => x.demo === demo && x.direction === dir)) {
-          let delta = index - v.pos;
-          if (delta < 0) delta = list.length - 1 - v.pos + index;
-          const minutes = Math.max(0, Math.round((delta * 0.45) / 0.32));
+          // Расстояние по ходу движения до этой остановки, метры
+          let meters = distanceToStop(legs, index) - v.pos;
+          if (meters < 0) meters += total;
+          const minutes = Math.max(0, Math.round(meters / CRUISE / 60));
           const target = nowMin + minutes;
           entries.push({
             routeId: demo.route.id,
@@ -287,6 +367,8 @@ function buildDemos(): DemoRoute[] {
       number: string;
       directions: Record<string, { first?: string; last?: string }>;
       stops: Record<string, { name: string; regnum?: number }[]>;
+      /** Реальные пробеги между остановками, м (посчитаны из dgt портала) */
+      legs?: Record<string, number[]>;
     }[];
   };
   const out: DemoRoute[] = [];
@@ -313,6 +395,8 @@ function buildDemos(): DemoRoute[] {
       },
       stopsA: a.map((s) => ({ name: s.name, regnum: s.regnum })),
       stopsB: b.map((s) => ({ name: s.name, regnum: s.regnum })),
+      legsA: entry.legs?.[dirs[0]],
+      legsB: entry.legs?.[dirs[1] ?? dirs[0]],
       count,
     });
   }

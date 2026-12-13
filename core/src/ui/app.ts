@@ -259,11 +259,21 @@ export class BusApp {
     const route = this.currentRoute();
     if (!route) return;
     if (force) {
+      // Кнопка «Обновить» должна сходить за новыми данными, а не показать кэш
+      this.provider.invalidate?.();
       this.vehiclesStatus = 'loading';
       this.renderSheet();
     }
     try {
-      const vehicles = await this.provider.vehicles(route);
+      // Остановки с прогнозами тоже освежаем: иначе время прибытия «замерзает»
+      // на моменте открытия маршрута, хотя машины уже уехали.
+      const [vehicles, stops] = await Promise.all([
+        this.provider.vehicles(route),
+        this.provider.routeStops(route, this.direction).catch(() => null),
+      ]);
+      // Пока грузили, пользователь мог переключить направление — старые
+      // остановки чужой стороны не подставляем
+      if (stops && stops.length && route.id === this.selected.route?.id) this.stops = stops;
       this.vehicles = vehicles;
       this.vehiclesStatus = 'ok';
       this.vehiclesError = undefined;

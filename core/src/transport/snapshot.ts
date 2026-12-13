@@ -91,8 +91,13 @@ export class SnapshotProvider implements TransitProvider {
     return this.data?.at;
   }
 
+  /** Сброс кэша: так кнопка «Обновить» получает действительно свежий срез. */
+  invalidate(): void {
+    cache = null;
+  }
+
   private async cityData(): Promise<SnapshotCity> {
-    const snapshot = await loadSnapshot();
+    const snapshot = await loadSnapshot(cache === null);
     const data = snapshot.cities.krsk;
     if (!data) throw new Error('снапшот пуст — повторим позже');
     this.data = data;

@@ -82,7 +82,9 @@ export function hasBridgeFeature(feature: BridgeFeature): boolean {
 export function installAndroidBridge(): boolean {
   const bridge = (globalThis as unknown as { BusBusAndroid?: AndroidBridge }).BusBusAndroid;
   if (!bridge || typeof bridge.httpGet !== 'function') return false;
-  setHttpImpl(async (req) => {
+  // Важно: именно setNativeHttpImpl, иначе isNativeHttp() остаётся false и
+  // приложение в APK выбирает снапшот вместо прямого портала — данные «залипают».
+  setNativeHttpImpl(async (req) => {
     const raw = bridge.httpGet!(req.url);
     const envelope = JSON.parse(raw) as { status: number; text: string; headers?: Record<string, string>; error?: string };
     if (envelope.error) throw new Error(envelope.error);
