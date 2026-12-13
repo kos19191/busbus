@@ -96,7 +96,14 @@ export class SnapshotProvider implements TransitProvider {
     cache = null;
   }
 
+  /**
+   * Источник всё равно срез: кнопка «Обновить» честно перечитывает файл,
+   * но данные внутри него не могут быть новее момента сборки.
+   */
+  readonly snapshots = true as const;
+
   private async cityData(): Promise<SnapshotCity> {
+    // force, когда кэш сброшен кнопкой «Обновить»
     const snapshot = await loadSnapshot(cache === null);
     const data = snapshot.cities.krsk;
     if (!data) throw new Error('снапшот пуст — повторим позже');

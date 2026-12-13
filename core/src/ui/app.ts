@@ -621,10 +621,10 @@ export class BusApp {
       h(
         'div',
         { class: 'sheet__foot' },
-        this.staleSince
-          ? `Срез данных на ${timeText(this.staleSince)} · обновляется каждые 10 минут`
+        (this.provider as unknown as { snapshots?: boolean }).snapshots
+          ? `Срез данных на ${this.staleSince ? timeText(this.staleSince) : '—'} · обновляется каждые 10 минут`
           : this.lastUpdate
-            ? `Обновлено ${timeText(this.lastUpdate)}`
+            ? `Обновлено ${timeText(this.lastUpdate)}${this.provider.mode === 'live' ? ' · портал mu-kgt.ru' : ''}`
             : 'Загружаем данные…',
         this.provider.mode === 'demo' ? h('span', { class: 'badge badge--demo', style: { marginLeft: '8px' } }, 'демо') : null,
       ),

@@ -38,25 +38,37 @@ const save = (args) => {
 };
 
 // 1) Плитка 1024×1024 по границам скруглённого квадрата на макете.
+// Кроп чуть внутрь: у макета есть тонкая светлая обводка по краю, и если
+// оставить её, на иконке видна прямоугольная «рамка».
 const master = join(work, 'master.png');
-save([src, '-crop', '1153x1143+16+20', '+repage', '-resize', '1024x1024!', '-strip', master]);
+save([src, '-crop', '1126x1116+33+33', '+repage', '-resize', '1024x1024!', '-strip', master]);
 
-// 2) Полный квадрат: скруглённые углы заливаем фоном.
-const bg = join(work, 'bg.png');
-save(['-size', '1024x1024', 'radial-gradient:#16171d-#0a0b0f', bg]);
+// 2) Рисунок внутри safe zone. Раньше плитку клали на 1024 во весь холст,
+// и маска Android срезала автобус и «хвост» маршрута — жалоба «рисунок
+// выходит за края». Теперь арт занимает 86% и мягко растворяется к краю.
+const artRaw = join(work, 'art-raw.png');
+save([master, '-resize', '880x880', '-gravity', 'center', '-background', 'none', '-extent', '1024x1024', artRaw]);
+// Мягкая кромка: края арта плавно уходят в фон, а не обрываются рамкой
+const feather = join(work, 'feather.png');
+save(['-size', '1024x1024', 'xc:black', '-fill', 'white', '-draw', 'roundrectangle 62,62 961,961 70,70', '-blur', '0x22', feather]);
+const art = join(work, 'art.png');
+save([artRaw, feather, '-compose', 'DstIn', '-composite', '-background', 'none', '-alpha', 'remove', '-alpha', 'on', art]);
+
+// 3) Фон: тёмная подложка + размытое продолжение того же макета, чтобы
+// поле вокруг арта не выглядело плоской заливкой и не было видно шва.
+const base = join(work, 'base.png');
+save(['-size', '1024x1024', 'xc:#0a0b10', base]);
+const halo = join(work, 'halo.png');
+save([base, art, '-gravity', 'center', '-composite', '-blur', '0x70', halo]);
 const square = join(work, 'square.png');
-save([bg, master, '-compose', 'over', '-composite', square]);
-
-// Дальше используем полный квадрат: у исходника скруглённые углы плитки
-// (радиус ~230 px), и любая вырезка «внутри» оставляет чёрные уголки.
+save([halo, art, '-compose', 'over', '-composite', '-background', '#0a0b10', '-alpha', 'remove', '-alpha', 'off', square]);
 
 // 4) PWA: 192, 512 и maskable (рисунок в safe zone на фоне).
 // 256 цветов: дизайн — плашки и градиент, разница незаметна, а файл в 2–4 раза легче.
 save([square, '-resize', '192x192', '-strip', '-colors', '256', 'PNG8:' + join(webIcons, 'icon-192.png')]);
 save([square, '-resize', '512x512', '-strip', '-colors', '256', 'PNG8:' + join(webIcons, 'icon-512.png')]);
 const maskable = join(work, 'maskable.png');
-save([square, '-resize', '80%', '-gravity', 'center', '-background', '#0b0c10', '-extent', '1024x1024', maskable]);
-save([maskable, '-resize', '512x512', '-strip', '-colors', '256', 'PNG8:' + join(webIcons, 'icon-maskable-512.png')]);
+save([square, '-resize', '512x512', '-strip', '-colors', '256', 'PNG8:' + join(webIcons, 'icon-maskable-512.png')]);
 
 // 5) APK: те же файлы кладутся в assets (их открывает WebView), плюс drawable.
 for (const name of ['icon-192.png', 'icon-512.png', 'icon-maskable-512.png']) {
