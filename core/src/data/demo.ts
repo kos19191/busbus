@@ -32,6 +32,8 @@ interface SimVehicle {
   model: string;
   /** До какой метки (мс) стоим на остановке */
   dwellUntil?: number;
+  /** Уже отъехали от остановки — чтобы не «клеиться» к ней на каждом тике */
+  leaving?: boolean;
 }
 
 const MODELS: Record<TransportKind, string[]> = {
@@ -41,7 +43,7 @@ const MODELS: Record<TransportKind, string[]> = {
   electro: ['КАМАЗ-6282'],
 };
 
-const STOP_DWELL_MS = 9000;
+const STOP_DWELL_MS = 5000;
 
 export class DemoProvider implements TransitProvider {
   readonly id = 'krsk-demo';
@@ -74,7 +76,8 @@ export class DemoProvider implements TransitProvider {
           direction,
           // равномерно по линии, но с разным сдвигом, чтобы машины не «слипались»
           pos: (Math.floor(i / 2) + 0.5 + (n % 5) * 0.12) % Math.max(1, len - 1),
-          speed: 0.012 + (i % 3) * 0.004,
+          // ~0,5 км/мин: перегон в 300–600 м проезжается за 30–60 с, как в жизни
+          speed: 0.28 + (i % 3) * 0.06,
           label: String(100 + n),
           model: MODELS[demo.route.kind][n % MODELS[demo.route.kind].length],
         });
@@ -93,16 +96,21 @@ export class DemoProvider implements TransitProvider {
       const len = v.direction === 'A' ? v.demo.stopsA.length : v.demo.stopsB.length;
       if (len < 2) continue;
       v.pos += v.speed * dt;
+      if (Math.abs(v.pos - Math.round(v.pos)) > 0.2) v.leaving = false;
       if (v.pos >= len - 1) {
         // конечная: разворот на обратное направление и выдержка
         v.pos = 0;
         v.direction = v.direction === 'A' ? 'B' : 'A';
+        v.leaving = false;
         v.dwellUntil = now + STOP_DWELL_MS;
         continue;
       }
-      // выдержка на остановках
-      if (Math.abs(v.pos - Math.round(v.pos)) < 0.03 && !v.dwellUntil) {
+      // Выдержка на остановке. Раньше здесь позиция округлялась до целого,
+      // и на следующем тике расстояние до остановки было 0 < 0.03 — машина
+      // вставала навсегда. Теперь просто ждём и едем дальше с целой позиции.
+      if (!v.leaving && Math.abs(v.pos - Math.round(v.pos)) < 0.03) {
         v.pos = Math.round(v.pos);
+        v.leaving = true;
         v.dwellUntil = now + STOP_DWELL_MS * 0.6;
       }
     }

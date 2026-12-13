@@ -215,10 +215,22 @@ const scrollScenario = {
       if (body) body.scrollTop = 700;
     });
     const before = await page.evaluate(() => document.querySelector('.sheet__body')?.scrollTop ?? 0);
+    // запоминаем подписи машин, чтобы убедиться, что демо действительно движется
+    const labelsBefore = await page.evaluate(() =>
+      [...document.querySelectorAll('.veh')].map((v) => v.textContent.trim()).sort().join('|'),
+    );
     // два тика демо — за это время схема перерисовывается
-    await new Promise((r) => setTimeout(r, 4600));
+    await new Promise((r) => setTimeout(r, 5600));
     const after = await page.evaluate(() => document.querySelector('.sheet__body')?.scrollTop ?? 0);
-    return { scrollBefore: before, scrollAfter: after, scrollKept: Math.abs(after - before) < 40 };
+    const labelsAfter = await page.evaluate(() =>
+      [...document.querySelectorAll('.veh')].map((v) => v.textContent.trim()).sort().join('|'),
+    );
+    return {
+      scrollBefore: before,
+      scrollAfter: after,
+      scrollKept: Math.abs(after - before) < 40,
+      demoMoves: labelsBefore !== labelsAfter,
+    };
   },
 };
 
