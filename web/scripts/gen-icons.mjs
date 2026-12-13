@@ -43,25 +43,45 @@ const save = (args) => {
 const master = join(work, 'master.png');
 save([src, '-crop', '1126x1116+33+33', '+repage', '-resize', '1024x1024!', '-strip', master]);
 
-// 2) Рисунок внутри safe zone. Раньше плитку клали на 1024 во весь холст,
-// и маска Android срезала автобус и «хвост» маршрута — жалоба «рисунок
-// выходит за края». Теперь арт занимает 86% и мягко растворяется к краю.
-const artRaw = join(work, 'art-raw.png');
-save([master, '-resize', '880x880', '-gravity', 'center', '-background', 'none', '-extent', '1024x1024', artRaw]);
-// Мягкая кромка: края арта плавно уходят в фон, а не обрываются рамкой
-const feather = join(work, 'feather.png');
-save(['-size', '1024x1024', 'xc:black', '-fill', 'white', '-draw', 'roundrectangle 62,62 961,961 70,70', '-blur', '0x22', feather]);
-const art = join(work, 'art.png');
-save([artRaw, feather, '-compose', 'DstIn', '-composite', '-background', 'none', '-alpha', 'remove', '-alpha', 'on', art]);
-
-// 3) Фон: тёмная подложка + размытое продолжение того же макета, чтобы
-// поле вокруг арта не выглядело плоской заливкой и не было видно шва.
+// 2) Сборка иконки из арта и фона.
+//
+// Поля вокруг рисунка нужны из-за масок: у PWA-иконки срезаются только углы,
+// а адаптивный слой Android показывает лишь круг 66/108 от холста — если
+// положить макет во весь холст, маска режет автобус и «хвост» маршрута.
+// Поэтому арт вписывается в safe zone, а его края мягко уходят в фон.
 const base = join(work, 'base.png');
 save(['-size', '1024x1024', 'xc:#0a0b10', base]);
-const halo = join(work, 'halo.png');
-save([base, art, '-gravity', 'center', '-composite', '-blur', '0x70', halo]);
-const square = join(work, 'square.png');
-save([halo, art, '-compose', 'over', '-composite', '-background', '#0a0b10', '-alpha', 'remove', '-alpha', 'off', square]);
+
+/**
+ * @param size сколько занимает арт от холста (доля от 1024)
+ * @param name имя файла результата
+ */
+const compose = (size, name) => {
+  const artRaw = join(work, `art-${size}.png`);
+  save([master, '-resize', `${size}x${size}`, '-gravity', 'center', '-background', 'none', '-extent', '1024x1024', artRaw]);
+  // мягкая кромка: арт растворяется в фоне, а не обрывается прямоугольником
+  const inset = Math.round((1024 - size * 0.94) / 2);
+  const radius = Math.round(inset * 0.55);
+  const feather = join(work, `feather-${size}.png`);
+  save([
+    '-size', '1024x1024', 'xc:black', '-fill', 'white',
+    '-draw', `roundrectangle ${inset},${inset} ${1024 - inset},${1024 - inset} ${radius},${radius}`,
+    '-blur', '0x22', feather,
+  ]);
+  const art = join(work, `art-${size}-soft.png`);
+  save([artRaw, feather, '-compose', 'DstIn', '-composite', '-background', 'none', '-alpha', 'on', art]);
+  // фон: подложка + размытое продолжение того же макета — без шва и без плашки
+  const halo = join(work, `halo-${size}.png`);
+  save([base, artRaw, '-gravity', 'center', '-composite', '-blur', '0x70', halo]);
+  const out = join(work, name);
+  save([halo, art, '-compose', 'over', '-composite', '-background', '#0a0b10', '-alpha', 'remove', '-alpha', 'off', out]);
+  return out;
+};
+
+// PWA и Android < 8.0: маска только по углам, рисунок может быть крупным
+const square = compose(880, 'square.png');
+// Адаптивный слой Android 8+: safe zone — круг 66/108, поэтому арт компактнее
+const adaptive = compose(600, 'adaptive.png');
 
 // 4) PWA: 192, 512 и maskable (рисунок в safe zone на фоне).
 // 256 цветов: дизайн — плашки и градиент, разница незаметна, а файл в 2–4 раза легче.
@@ -79,11 +99,10 @@ for (const name of ['icon-192.png', 'icon-512.png', 'icon-maskable-512.png']) {
 // 6) Android < 8.0: одна растровая иконка 512 (mipmap-anydpi ссылается на неё).
 save([square, '-resize', '512x512', '-strip', '-colors', '256', 'PNG8:' + join(drawable, 'ic_launcher_legacy.png')]);
 
-// 7) Android 8+: два слоя.
-// Фон — сильно размытый макет: он виден только в анимациях запуска.
-save([square, '-blur', '0x48', '-resize', '1024x1024!', '-strip', join(drawable, 'ic_launcher_background.png')]);
-// Передний план — сам макет во весь холст: маску Android обрезает поверх него,
-// поэтому никаких внутренних границ и «плашек» не появляется.
-save([square, '-resize', '1024x1024!', '-strip', join(drawable, 'ic_launcher_foreground.png')]);
+// 7) Android 8+: два слоя. Оба собраны с расчётом на круглую/скруглённую
+// маску: рисунок целиком внутри safe zone, поля — продолжение фона.
+// Фон — сильно размытое поле: он виден в анимациях запуска и по краям.
+save([adaptive, '-blur', '0x48', '-resize', '1024x1024!', '-strip', join(drawable, 'ic_launcher_background.png')]);
+save([adaptive, '-resize', '1024x1024!', '-strip', join(drawable, 'ic_launcher_foreground.png')]);
 
 console.log('иконки обновлены');
