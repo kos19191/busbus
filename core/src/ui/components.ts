@@ -144,6 +144,17 @@ export function lineView(opts: LineViewOptions): HTMLElement {
           (own || other ? ` · ${own} в эту сторону, ${other} в обратную` : ''),
       ),
     );
+    // В эту сторону сейчас никто не едет: говорим прямо и предлагаем переключиться,
+    // чтобы пустая схема не читалась как «машины пропали».
+    if (!own) {
+      root.append(
+        h(
+          'div',
+          { class: 'line__meta line__meta--warn' },
+          `В эту сторону машин пока нет — ${other} ${plural(other, 'машина идёт', 'машины идут', 'машин идут')} в обратную`,
+        ),
+      );
+    }
   }
 
   if (!stops.length) {

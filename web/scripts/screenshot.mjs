@@ -195,10 +195,38 @@ const backScenario = {
   },
 };
 
+// Демо обновляет машины каждые 2 секунды: схема не должна прыгать наверх
+const scrollScenario = {
+  name: 'mobile-demo-scroll',
+  viewport: { width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true },
+  init: () => {
+    localStorage.setItem('busbus.settings.v2', JSON.stringify({ mode: 'demo', theme: 'dark', showDemoNotice: false }));
+  },
+  steps: async (page) => {
+    await page.waitForSelector('.route-tile', { timeout: 15000 }).catch(() => {});
+    await page.evaluate(() => {
+      const tile = [...document.querySelectorAll('.route-tile')].find((t) => t.textContent.includes('85'));
+      if (tile) tile.click();
+    });
+    await page.waitForSelector('.line__stop', { timeout: 20000 }).catch(() => {});
+    await new Promise((r) => setTimeout(r, 600));
+    await page.evaluate(() => {
+      const body = document.querySelector('.sheet__body');
+      if (body) body.scrollTop = 700;
+    });
+    const before = await page.evaluate(() => document.querySelector('.sheet__body')?.scrollTop ?? 0);
+    // два тика демо — за это время схема перерисовывается
+    await new Promise((r) => setTimeout(r, 4600));
+    const after = await page.evaluate(() => document.querySelector('.sheet__body')?.scrollTop ?? 0);
+    return { scrollBefore: before, scrollAfter: after, scrollKept: Math.abs(after - before) < 40 };
+  },
+};
+
 const all = [
   ...scenarios,
   demoScenario,
   backScenario,
+  scrollScenario,
   ...(process.env.SHOT_LIVE ? [liveScenario, liveBoardScenario] : []),
 ];
 
@@ -238,8 +266,9 @@ for (const sc of all) {
   if (sc.init) await page.evaluateOnNewDocument(sc.init);
   await page.goto(URL, { waitUntil: 'networkidle2', timeout: 45000 });
   await new Promise((r) => setTimeout(r, 700));
+  let extra = {};
   try {
-    await sc.steps(page);
+    extra = (await sc.steps(page)) ?? {};
   } catch (e) {
     logs.push(`[steps] ${e.message}`);
   }
@@ -261,7 +290,7 @@ for (const sc of all) {
     // на экране маршрута должны быть машины обеих сторон
     stats.hasBothWays = stats.vehicles > 0 && stats.otherWay > 0;
   }
-  report.push({ name: sc.name, title, ...stats, logs });
+  report.push({ name: sc.name, title, ...stats, ...extra, logs });
   await page.close();
 }
 await browser.close();

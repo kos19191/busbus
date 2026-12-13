@@ -61,14 +61,19 @@ export class DemoProvider implements TransitProvider {
     this.sim = [];
     let n = 0;
     for (const demo of this.demos) {
-      for (let i = 0; i < demo.count; i++) {
+      const count = Math.max(2, demo.count);
+      for (let i = 0; i < count; i++) {
         n++;
+        // На каждом маршруте минимум по одной машине в каждую сторону: иначе
+        // выбранное направление пустует, хотя маршрут «на линии».
+        const direction = i % 2 === 1 ? 'B' : 'A';
+        const len = direction === 'A' ? demo.stopsA.length : demo.stopsB.length;
         this.sim.push({
           id: `demo-${n}`,
           demo,
-          // обратных машин чуть меньше, но на каждом маршруте есть обе стороны
-          direction: n % 3 === 0 ? 'B' : 'A',
-          pos: ((i + 0.5) / demo.count) * (demo.stopsA.length - 1),
+          direction,
+          // равномерно по линии, но с разным сдвигом, чтобы машины не «слипались»
+          pos: (Math.floor(i / 2) + 0.5 + (n % 5) * 0.12) % Math.max(1, len - 1),
           speed: 0.012 + (i % 3) * 0.004,
           label: String(100 + n),
           model: MODELS[demo.route.kind][n % MODELS[demo.route.kind].length],
@@ -283,8 +288,10 @@ function buildDemos(): DemoRoute[] {
     const b = entry.stops[dirs[1] ?? dirs[0]] ?? a;
     if (a.length < 2) continue;
     const key = `${entry.kind}:${entry.number}`;
-    // по одной машине на обычный маршрут, больше — на «витринные»
-    const count = DEMO_FEATURED[key] ?? 1 + (a.length % 3);
+    // 2–4 машины на обычный маршрут, больше — на «витринные».
+    // С одной машиной маршрут в демо выглядел пустым, как только она уезжала
+    // на обратную сторону или в середину линии.
+    const count = DEMO_FEATURED[key] ?? 2 + (a.length % 3);
     out.push({
       route: {
         id: `${entry.kind}:${entry.number}`,

@@ -61,6 +61,8 @@ export class BusApp {
   private stopsLoaded = false;
 
   private refs: { root: HTMLElement; topbar: HTMLElement; sheet: HTMLElement; tabbar: HTMLElement } | null = null;
+  /** Какой экран сейчас нарисован в листе — чтобы отличить обновление от перехода. */
+  private sheetKey?: string;
   private toastEl: HTMLElement | null = null;
   private toastTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -416,8 +418,22 @@ export class BusApp {
     );
   }
 
+  /**
+   * Перерисовать активный экран.
+   *
+   * Демо обновляет машины каждые 2 секунды, и полная перерисовка сбрасывала
+   * прокрутку в начало — листать схему было невозможно. Поэтому запоминаем
+   * положение списка и выбранную вкладку, а после перерисовки возвращаем их.
+   * Позиции машин при этом обновляются как обычно.
+   */
   renderSheet(): void {
     if (!this.refs) return;
+    // Прокрутку возвращаем только при обновлении того же экрана. При переходе
+    // (список → маршрут, маршрут → машина) новый экран начинается сверху.
+    const key = this.screenKey();
+    const sameScreen = key === this.sheetKey;
+    this.sheetKey = key;
+    const scroll = sameScreen ? this.captureScroll() : { top: 0, kind: 0 };
     clear(this.refs.sheet);
     switch (this.tab) {
       case 'routes':
@@ -431,6 +447,25 @@ export class BusApp {
         this.refs.sheet.append(...this.renderSettingsPanel());
         break;
     }
+    if (sameScreen) this.restoreScroll(scroll);
+  }
+
+  /** Положение прокрутки листа и горизонтального ряда вкладок. */
+  private captureScroll(): { top: number; kind: number } {
+    const body = this.refs?.sheet.querySelector('.sheet__body');
+    const chips = this.refs?.sheet.querySelector('.chip-row');
+    return {
+      top: body?.scrollTop ?? 0,
+      kind: chips?.scrollLeft ?? 0,
+    };
+  }
+
+  private restoreScroll(pos: { top: number; kind: number }): void {
+    const body = this.refs?.sheet.querySelector('.sheet__body');
+    // браузер не даст прокрутить дальше нового максимума — это нормально
+    if (body && pos.top > 0) body.scrollTop = pos.top;
+    const chips = this.refs?.sheet.querySelector('.chip-row');
+    if (chips && pos.kind > 0) chips.scrollLeft = pos.kind;
   }
 
   // ---------- экран «Маршруты» ----------

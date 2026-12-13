@@ -798,6 +798,12 @@ a {
   background: color-mix(in srgb, var(--accent) 10%, var(--bg-elev));
 }
 
+.line__meta--warn {
+  color: color-mix(in srgb, var(--warn) 80%, var(--text));
+  font-size: 12px;
+  padding-top: 2px;
+}
+
 .line__meta {
   color: var(--muted);
   font-size: 12.5px;
