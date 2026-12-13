@@ -1,95 +1,77 @@
 /**
- * Генерация PNG-иконок PWA из icon.svg без внешних зависимостей:
- * растеризуем простые фигуры напрямую в RGBA-буфер и пишем PNG.
+ * Растеризация иконок из исходного макета `assets/branding/icon-src.jpg`.
+ *
+ * Макет — тёмная плитка со скруглёнными углами, белым автобусом и оранжевым
+ * маршрутом. Отсюда собираем:
+ *   - PWA-иконки 192/512 и maskable-версию (web/public/icons);
+ *   - иконку Android для старых версий (mipmap-anydpi/ic_launcher_legacy);
+ *   - адаптивную иконку Android 8+: фон (сплошной тёмный) + рисунок в safe zone.
+ *
+ * Нужен ImageMagick (`convert`), как и для прежнего скрипта. Запуск:
+ *   node web/scripts/gen-icons.mjs
  */
-import { deflateSync } from 'node:zlib';
-import { writeFileSync, mkdirSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, existsSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const outDir = join(here, '..', 'public', 'icons');
-mkdirSync(outDir, { recursive: true });
+const root = resolve(here, '..', '..');
+const src = join(root, 'assets', 'branding', 'icon-src.jpg');
+const webIcons = join(root, 'web', 'public', 'icons');
+const apkIcons = join(root, 'apk', 'app', 'src', 'main', 'assets', 'icons');
+const drawable = join(root, 'apk', 'app', 'src', 'main', 'res', 'drawable');
+const work = join(root, '.icon-build');
 
-function crc32(buf) {
-  let c, crc = 0xffffffff;
-  for (let n = 0; n < buf.length; n++) {
-    c = (crc ^ buf[n]) & 0xff;
-    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
-    crc = c ^ (crc >>> 8);
-  }
-  return (crc ^ 0xffffffff) >>> 0;
+for (const dir of [webIcons, apkIcons, drawable, work]) mkdirSync(dir, { recursive: true });
+if (!existsSync(src)) {
+  console.error(`Нет исходника иконки: ${src}`);
+  process.exit(1);
 }
 
-function chunk(type, data) {
-  const len = Buffer.alloc(4);
-  len.writeUInt32BE(data.length);
-  const body = Buffer.concat([Buffer.from(type, 'ascii'), data]);
-  const crc = Buffer.alloc(4);
-  crc.writeUInt32BE(crc32(body));
-  return Buffer.concat([len, body, crc]);
+const run = (args) => execFileSync('convert', args, { stdio: 'pipe' });
+/** Последний аргумент — путь вывода; пишем через convert и печатаем его. */
+const save = (args) => {
+  run(args);
+  const out = String(args[args.length - 1]);
+  console.log(`  ${out.replace(/^PNG8:/, '').replace(root + '/', '')}`);
+};
+
+// 1) Плитка 1024×1024 по границам скруглённого квадрата на макете.
+const master = join(work, 'master.png');
+save([src, '-crop', '1153x1143+16+20', '+repage', '-resize', '1024x1024!', '-strip', master]);
+
+// 2) Полный квадрат: скруглённые углы заливаем фоном.
+const bg = join(work, 'bg.png');
+save(['-size', '1024x1024', 'radial-gradient:#16171d-#0a0b0f', bg]);
+const square = join(work, 'square.png');
+save([bg, master, '-compose', 'over', '-composite', square]);
+
+// Дальше используем полный квадрат: у исходника скруглённые углы плитки
+// (радиус ~230 px), и любая вырезка «внутри» оставляет чёрные уголки.
+
+// 4) PWA: 192, 512 и maskable (рисунок в safe zone на фоне).
+// 256 цветов: дизайн — плашки и градиент, разница незаметна, а файл в 2–4 раза легче.
+save([square, '-resize', '192x192', '-strip', '-colors', '256', 'PNG8:' + join(webIcons, 'icon-192.png')]);
+save([square, '-resize', '512x512', '-strip', '-colors', '256', 'PNG8:' + join(webIcons, 'icon-512.png')]);
+const maskable = join(work, 'maskable.png');
+save([square, '-resize', '80%', '-gravity', 'center', '-background', '#0b0c10', '-extent', '1024x1024', maskable]);
+save([maskable, '-resize', '512x512', '-strip', '-colors', '256', 'PNG8:' + join(webIcons, 'icon-maskable-512.png')]);
+
+// 5) APK: те же файлы кладутся в assets (их открывает WebView), плюс drawable.
+for (const name of ['icon-192.png', 'icon-512.png', 'icon-maskable-512.png']) {
+  run([join(webIcons, name), join(apkIcons, name)]);
+  console.log(`  ${join(apkIcons, name).replace(root + '/', '')}`);
 }
 
-function png(width, height, rgba) {
-  const sig = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-  const ihdr = Buffer.alloc(13);
-  ihdr.writeUInt32BE(width, 0);
-  ihdr.writeUInt32BE(height, 4);
-  ihdr[8] = 8;
-  ihdr[9] = 6;
-  const raw = Buffer.alloc((width * 4 + 1) * height);
-  for (let y = 0; y < height; y++) {
-    raw[y * (width * 4 + 1)] = 0;
-    rgba.copy(raw, y * (width * 4 + 1) + 1, y * width * 4, (y + 1) * width * 4);
-  }
-  return Buffer.concat([sig, chunk('IHDR', ihdr), chunk('IDAT', deflateSync(raw, { level: 9 })), chunk('IEND', Buffer.alloc(0))]);
-}
+// 6) Android < 8.0: одна растровая иконка 512 (mipmap-anydpi ссылается на неё).
+save([square, '-resize', '512x512', '-strip', '-colors', '256', 'PNG8:' + join(drawable, 'ic_launcher_legacy.png')]);
 
-const hex = (h) => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
+// 7) Android 8+: два слоя.
+// Фон — сильно размытый макет: он виден только в анимациях запуска.
+save([square, '-blur', '0x48', '-resize', '1024x1024!', '-strip', join(drawable, 'ic_launcher_background.png')]);
+// Передний план — сам макет во весь холст: маску Android обрезает поверх него,
+// поэтому никаких внутренних границ и «плашек» не появляется.
+save([square, '-resize', '1024x1024!', '-strip', join(drawable, 'ic_launcher_foreground.png')]);
 
-function render(size, maskable) {
-  const buf = Buffer.alloc(size * size * 4);
-  const bg = hex('#12241D');
-  const green = hex('#34D399');
-  const dark = hex('#0E1116');
-  const amber = hex('#FBBF24');
-  const S = size / 512;
-  const pad = maskable ? 0.18 : 0; // безопасная зона для maskable
-  const set = (x, y, c, a = 255) => {
-    const i = (y * size + x) * 4;
-    buf[i] = c[0];
-    buf[i + 1] = c[1];
-    buf[i + 2] = c[2];
-    buf[i + 3] = a;
-  };
-  const inRound = (x, y, cx, cy, w, h, r) => {
-    const l = cx - w / 2, t = cy - h / 2, rr = cx + w / 2, bb = cy + h / 2;
-    if (x < l || x > rr || y < t || y > bb) return false;
-    const qx = Math.max(l + r, Math.min(x, rr - r));
-    const qy = Math.max(t + r, Math.min(y, bb - r));
-    return (x - qx) ** 2 + (y - qy) ** 2 <= r * r;
-  };
-  const scale = (v) => (v - 256) * (1 - pad * 2) * S + 256 * S * 0 + size / 2;
-  const rad = (v) => v * (1 - pad * 2) * S;
-  for (let y = 0; y < size; y++) {
-    for (let x = 0; x < size; x++) {
-      // фон (для maskable — на весь квадрат, иначе скруглённый)
-      const isCorner = !inRound(x, y, size / 2, size / 2, size, size, size * 0.22);
-      if (maskable || !isCorner) set(x, y, bg, 255);
-      const px = (x - size / 2) / ((1 - pad * 2) * S) + 256;
-      const py = (y - size / 2) / ((1 - pad * 2) * S) + 256;
-      if (inRound(px, py, 256, 248, 276, 196, 44)) set(x, y, green);
-      if (inRound(px, py, 256, 218, 212, 72, 16)) set(x, y, dark);
-      if (inRound(px, py, 180, 308, 44, 44, 12)) set(x, y, amber);
-      if (inRound(px, py, 332, 308, 44, 44, 12)) set(x, y, amber);
-      if (inRound(px, py, 256, 134, 56, 52, 14)) set(x, y, green);
-      if ((px - 256) ** 2 + (py - 428) ** 2 <= 26 * 26) set(x, y, green);
-    }
-  }
-  return png(size, size, buf);
-}
-
-writeFileSync(join(outDir, 'icon-192.png'), render(192, false));
-writeFileSync(join(outDir, 'icon-512.png'), render(512, false));
-writeFileSync(join(outDir, 'icon-maskable-512.png'), render(512, true));
-console.log('PNG-иконки сгенерированы:', outDir);
+console.log('иконки обновлены');
