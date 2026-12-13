@@ -175,9 +175,30 @@ const browser = await puppeteer.launch({
   args: ['--no-sandbox', '--disable-dev-shm-usage', '--font-render-hinting=none'],
 });
 
+// «Назад» на экране маршрута должен вернуть к списку — снимаем оба состояния
+const backScenario = {
+  name: 'mobile-back-to-routes',
+  viewport: { width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true },
+  init: () => {
+    localStorage.setItem('busbus.settings.v2', JSON.stringify({ mode: 'demo', theme: 'dark', showDemoNotice: false }));
+  },
+  steps: async (page) => {
+    await page.waitForSelector('.route-tile', { timeout: 15000 }).catch(() => {});
+    await page.evaluate(() => {
+      const tile = [...document.querySelectorAll('.route-tile')].find((t) => t.textContent.includes('85'));
+      if (tile) tile.click();
+    });
+    await page.waitForSelector('.line__stop', { timeout: 20000 }).catch(() => {});
+    await new Promise((r) => setTimeout(r, 900));
+    await page.evaluate(() => window.busbusGoBack && window.busbusGoBack());
+    await new Promise((r) => setTimeout(r, 900));
+  },
+};
+
 const all = [
   ...scenarios,
   demoScenario,
+  backScenario,
   ...(process.env.SHOT_LIVE ? [liveScenario, liveBoardScenario] : []),
 ];
 
@@ -228,9 +249,18 @@ for (const sc of all) {
   const stats = await page.evaluate(() => ({
     stops: document.querySelectorAll('.line__stop').length,
     vehicles: document.querySelectorAll('.veh').length,
+    otherWay: document.querySelectorAll('.veh--other').length,
     tiles: document.querySelectorAll('.route-tile').length,
     tabs: document.querySelectorAll('.tabbar__btn').length,
+    canGoBack: typeof window.busbusCanGoBack === 'function' ? window.busbusCanGoBack() : null,
   }));
+  if (sc.name === 'mobile-back-to-routes') {
+    stats.backWorked = stats.tiles > 10 && stats.stops === 0;
+  }
+  if (sc.name === 'mobile-route' || sc.name === 'mobile-demo-route') {
+    // на экране маршрута должны быть машины обеих сторон
+    stats.hasBothWays = stats.vehicles > 0 && stats.otherWay > 0;
+  }
   report.push({ name: sc.name, title, ...stats, logs });
   await page.close();
 }

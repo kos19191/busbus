@@ -66,7 +66,8 @@ export class DemoProvider implements TransitProvider {
         this.sim.push({
           id: `demo-${n}`,
           demo,
-          direction: n % 4 === 0 ? 'B' : 'A',
+          // обратных машин чуть меньше, но на каждом маршруте есть обе стороны
+          direction: n % 3 === 0 ? 'B' : 'A',
           pos: ((i + 0.5) / demo.count) * (demo.stopsA.length - 1),
           speed: 0.012 + (i % 3) * 0.004,
           label: String(100 + n),
@@ -250,16 +251,21 @@ function stopsIndex(): Map<string, { id: string; name: string; routes: string[] 
 }
 
 /** Маршруты, которые показываем в демо: по несколько машин на вид транспорта. */
-const DEMO_ROUTES: { kind: TransportKind; number: string; count: number }[] = [
-  { kind: 'bus', number: '85', count: 5 },
-  { kind: 'bus', number: '2', count: 4 },
-  { kind: 'bus', number: '63', count: 3 },
-  { kind: 'trolley', number: '4т', count: 4 },
-  { kind: 'trolley', number: '6т', count: 3 },
-  { kind: 'tram', number: '6тр', count: 4 },
-  { kind: 'tram', number: '4тр', count: 3 },
-  { kind: 'electro', number: '1э', count: 2 },
-];
+/**
+ * Сколько машин показывать в демо. Раньше машины были только на восьми
+ * маршрутах, и на остальных честный «нет данных» выглядел как ошибка —
+ * пользователи читали его как «автобусов нет». Теперь демо покрывает весь
+ * каталог: на каждом маршруте хотя бы одна машина.
+ */
+const DEMO_FEATURED: Record<string, number> = {
+  'bus:85': 5,
+  'bus:2': 4,
+  'bus:63': 3,
+  'trolley:4т': 4,
+  'trolley:6т': 3,
+  'tram:6тр': 4,
+  'tram:4тр': 3,
+};
 
 function buildDemos(): DemoRoute[] {
   const cat = catalog as unknown as {
@@ -271,13 +277,14 @@ function buildDemos(): DemoRoute[] {
     }[];
   };
   const out: DemoRoute[] = [];
-  for (const want of DEMO_ROUTES) {
-    const entry = cat.routes.find((r) => r.kind === want.kind && r.number === want.number);
-    if (!entry) continue;
+  for (const entry of cat.routes) {
     const dirs = Object.keys(entry.stops);
     const a = entry.stops[dirs[0]] ?? [];
     const b = entry.stops[dirs[1] ?? dirs[0]] ?? a;
     if (a.length < 2) continue;
+    const key = `${entry.kind}:${entry.number}`;
+    // по одной машине на обычный маршрут, больше — на «витринные»
+    const count = DEMO_FEATURED[key] ?? 1 + (a.length % 3);
     out.push({
       route: {
         id: `${entry.kind}:${entry.number}`,
@@ -291,7 +298,7 @@ function buildDemos(): DemoRoute[] {
       },
       stopsA: a.map((s) => ({ name: s.name, regnum: s.regnum })),
       stopsB: b.map((s) => ({ name: s.name, regnum: s.regnum })),
-      count: want.count,
+      count,
     });
   }
   return out;

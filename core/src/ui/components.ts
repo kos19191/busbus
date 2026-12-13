@@ -216,7 +216,8 @@ function vehiclePill(
   selected: boolean,
   otherWay = false,
 ): HTMLElement {
-  const label = [v.routeNumber, v.label ? `№${v.label}` : ''].filter(Boolean).join(' ');
+  // На экране маршрута номер маршрута в каждой плашке лишний — оставляем бортовой
+  const label = v.label ? `№${v.label}` : v.routeNumber;
   return h(
     'button',
     {

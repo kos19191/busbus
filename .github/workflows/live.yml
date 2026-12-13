@@ -7,8 +7,9 @@ on:
   schedule:
     - cron: '*/10 * * * *'
   workflow_dispatch:
+  # Ветка сессии переименуется/сольётся — расписание должно продолжать работать.
+  # Поэтому срез собирается и при пуше в любую ветку, где менялись транспорт и скрипт.
   push:
-    branches: [arena/e840c013-busbus]
     paths:
       - 'scripts/snapshot.mjs'
       - 'core/src/transport/**'

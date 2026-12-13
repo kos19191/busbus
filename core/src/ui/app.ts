@@ -530,6 +530,15 @@ export class BusApp {
               : 'Так бывает ночью или когда маршрут не обслуживается.',
         ),
       );
+    } else if (this.staleSince && Date.now() - this.staleSince > 25 * 60_000) {
+      // веб читает срез: если CI не обновил его вовремя, честно предупреждаем
+      body.append(
+        noteCard(
+          '⏳',
+          `Данные от ${timeText(this.staleSince)}`,
+          'Срез давно не обновлялся: машины могли переехать. Потяните ⟳ или обновите страницу.',
+        ),
+      );
     }
     if (this.stopsLoading && !this.stops.length) {
       body.append(h('div', { class: 'skeleton', style: { margin: '10px 4px' } }), h('div', { class: 'skeleton', style: { margin: '10px 4px', width: '70%' } }));
@@ -584,8 +593,13 @@ export class BusApp {
     const body = h('div', { class: 'sheet__body' });
     const v = this.vehicles.find((x) => x.id === this.selectedVehicleId);
     if (!v) return [body];
+    // Остановки на экране — в терминах выбранного направления; для машины,
+    // идущей обратно, берём зеркальный индекс, иначе подпись «подъезжает к»
+    // покажет остановку с другого конца маршрута.
     const list = this.stops;
-    const next = list[Math.min(v.stopIndex, list.length - 1)];
+    const otherWay = v.direction !== this.direction && !v.atEndstop;
+    const idx = otherWay ? Math.max(0, list.length - v.stopIndex) : v.stopIndex;
+    const next = list[Math.min(idx, list.length - 1)];
     body.append(
       h('div', { class: 'sheet__head', style: { padding: '0 4px 8px' } },
         h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Назад', onClick: () => this.goBack() }, '‹'),

@@ -49,11 +49,21 @@ export function snapshotUrl(): string {
 let cache: { at: number; data: Snapshot } | null = null;
 let inflight: Promise<Snapshot> | null = null;
 
+/**
+ * Раз в 10 минут CI делает новый коммит в `ci/live`, поэтому кэш живёт меньше
+ * периода обновления: через минуту после сборки данные обновятся, а не залипнут
+ * на срезе, снятом ночью.
+ */
+const CACHE_MS = 90_000;
+
 export async function loadSnapshot(force = false): Promise<Snapshot> {
-  if (!force && cache && Date.now() - cache.at < 8 * 60_000) return cache.data;
+  if (!force && cache && Date.now() - cache.at < CACHE_MS) return cache.data;
   if (inflight) return inflight;
   inflight = (async () => {
-    const res = await httpGet(snapshotUrl(), { timeoutMs: 20_000 });
+    // ?t= — чтобы CDN GitHub не отдал закэшированный срез
+    const base = snapshotUrl();
+    const url = base + (base.includes('?') ? '&' : '?') + 't=' + Date.now();
+    const res = await httpGet(url, { timeoutMs: 20_000 });
     if (res.status !== 200) throw new Error(`снапшот: HTTP ${res.status}`);
     const data = JSON.parse(res.text) as Snapshot;
     cache = { at: Date.now(), data };

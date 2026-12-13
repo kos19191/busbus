@@ -230,6 +230,8 @@ export function parseKrskPayload(raw: KrkPayload | null | undefined, query: stri
     stops[dir] = list;
   }
 
+  // Машина иногда попадает и в ts_line, и в ts_endstop — не показываем её дважды
+  const seen = new Set(vehicles.map((v) => `${v.number}|${v.direction}`));
   // ts_endstop приходит либо массивом, либо словарём по направлениям
   const endGroups: [string, KrkRow[]][] = Array.isArray(data.ts_endstop)
     ? [['A', data.ts_endstop]]
@@ -237,6 +239,9 @@ export function parseKrskPayload(raw: KrkPayload | null | undefined, query: stri
   for (const [dir, rows] of endGroups) {
     for (const row of rows) {
       if (!row || row.obj !== 'ts') continue;
+      const key = `${String(row.ts_numb ?? '').trim()}|${dir}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
       vehicles.push({
         id: `krsk:end:${row.ts_id ?? row.ts_numb ?? ''}`,
         number: String(row.ts_numb ?? '').trim(),
@@ -270,7 +275,7 @@ export function krkServerMinutes(value: unknown): number | undefined {
 function parseMeters(comment: string): number | undefined {
   const km = /менее\s+([\d.,]+)\s*км/i.exec(comment);
   if (km) return Math.round(parseFloat(km[1].replace(',', '.')) * 1000);
-  const m = /(\d{1,4})\s*м(?:етр\w*)?(?:\s|$|\.)/i.exec(comment);
+  const m = /(\d{1,4})\s*м(?:етр[а-яё]*)?(?=[\s.,;:!?]|$)/i.exec(comment);
   if (m) return Number(m[1]);
   return undefined;
 }

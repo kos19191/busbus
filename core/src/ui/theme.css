@@ -888,7 +888,8 @@ a {
 .veh {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  flex-wrap: wrap;
+  gap: 4px 6px;
   max-width: 100%;
   padding: 6px 10px 6px 7px;
   border-radius: 11px;
@@ -906,6 +907,17 @@ a {
 
 .veh--end {
   opacity: 0.85;
+}
+
+/* Машина, идущая в обратную сторону: видна, но не спорит с выбранной схемой */
+.veh--other {
+  opacity: 0.72;
+  border-style: dashed;
+  background: color-mix(in srgb, var(--muted) 10%, var(--bg-elev));
+}
+
+.veh--other .veh__num {
+  color: var(--muted);
 }
 
 .veh__icon {
