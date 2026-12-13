@@ -666,7 +666,9 @@ export class BusApp {
       body.append(emptyState('🔍', 'Остановка не найдена', 'Попробуйте другое название'));
     } else {
       body.append(h('div', { class: 'section-title' }, `Остановки · ${this.cityStops.length}${q ? ` · найдено ${list.length}` : ''}`));
-      body.append(...list.slice(0, 120).map((s) => stopRow(s, () => void this.openStopBoard(s))));
+      // Показываем весь список: раньше он обрезался на 120 из 724, и остановки
+      // «пропадали» без всякой подсказки
+      body.append(...list.map((s) => stopRow(s, () => void this.openStopBoard(s))));
     }
     return [body];
   }
@@ -719,7 +721,7 @@ export class BusApp {
       body.append(h('div', { class: 'section-title' }, 'Маршруты через остановку'));
       body.append(
         h('div', { class: 'route-grid' },
-          ...routesHere.slice(0, 30).map((r) => routeTile(r, false, () => {
+          ...routesHere.map((r) => routeTile(r, false, () => {
             this.board = null;
             void this.selectRoute(r);
           })),
