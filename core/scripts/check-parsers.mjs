@@ -22,7 +22,14 @@ const work = mkdtempSync(join(tmpdir(), 'busbus-parser-'));
 const entry = join(work, 'entry.ts');
 const bundle = join(work, 'bundle.mjs');
 
-writeFileSync(entry, `export { parseKrskPayload, krkKindOf, krkQueryOf } from '${join(root, 'core/src/transport/krsk.ts').replace(/\\/g, '/')}';\n`);
+writeFileSync(
+  entry,
+  `export { parseKrskPayload, krkKindOf, krkQueryOf } from '${join(root, 'core/src/transport/krsk.ts').replace(/\\/g, '/')}';
+export { installAndroidBridge, isNativeHttp, setHttpImpl } from '${join(root, 'core/src/transport/http.ts').replace(/\\/g, '/')}';
+export { loadSnapshot, SnapshotProvider } from '${join(root, 'core/src/transport/snapshot.ts').replace(/\\/g, '/')}';
+export { DemoProvider } from '${join(root, 'core/src/data/demo.ts').replace(/\\/g, '/')}';
+`,
+);
 await build({
   entryPoints: [entry],
   bundle: true,
@@ -32,7 +39,17 @@ await build({
   outfile: bundle,
   logLevel: 'silent',
 });
-const { parseKrskPayload, krkKindOf, krkQueryOf } = await import('file://' + bundle);
+const {
+  parseKrskPayload,
+  krkKindOf,
+  krkQueryOf,
+  installAndroidBridge,
+  isNativeHttp,
+  setHttpImpl,
+  loadSnapshot,
+  SnapshotProvider,
+  DemoProvider,
+} = await import('file://' + bundle);
 
 let failures = 0;
 const ok = (cond, msg, extra) => {
@@ -134,6 +151,66 @@ ok(krkKindOf('6тр') === 'tram', '6тр — трамвай');
 ok(krkKindOf('1э') === 'electro', '1э — электробус');
 ok(krkKindOf('85') === 'bus', '85 — автобус');
 ok(krkQueryOf('6тр', 'tram') === '6тр' && krkQueryOf('85', 'bus') === '85', 'запрос к порталу собирается верно');
+
+console.log('\n== Живой режим: мост Android и кнопка «Обновить» ==');
+
+// Без моста веб обязан брать срез — портал не отдаёт CORS
+setHttpImpl(async () => ({ status: 200, text: '{}', headers: {} }));
+ok(isNativeHttp() === false, 'в браузере нативный режим выключен');
+
+// В APK мост обязан включать нативный режим: иначе приложение читает срез
+// и живой режим «замирает» на моменте сборки файла
+globalThis.BusBusAndroid = {
+  httpGet: (url) => JSON.stringify({ status: 200, text: '{"url":"' + url + '"}', headers: {} }),
+};
+ok(installAndroidBridge() === true, 'мост Android устанавливается');
+ok(isNativeHttp() === true, 'мост включает прямой доступ к порталу (не срез)');
+delete globalThis.BusBusAndroid;
+
+// Кнопка «Обновить» должна перечитывать файл, а не отдавать память
+let fetches = 0;
+const snapshot = {
+  at: Date.now(),
+  cities: {
+    krsk: { city: 'krsk', at: Date.now(), source: 'test', vehicles: [], routes: [], stops: [], boards: {} },
+  },
+};
+setHttpImpl(async () => {
+  fetches++;
+  return { status: 200, text: JSON.stringify(snapshot), headers: {} };
+});
+const provider = new SnapshotProvider();
+ok(provider.snapshots === true, 'источник-срез помечает себя, чтобы UI не выдавал его за портал');
+await provider.vehicles({ id: 'bus:85', city: 'krsk', kind: 'bus', number: '85', sourceId: '85', from: '', to: '', stopsCount: 2 });
+const afterFirst = fetches;
+await provider.vehicles({ id: 'bus:85', city: 'krsk', kind: 'bus', number: '85', sourceId: '85', from: '', to: '', stopsCount: 2 });
+ok(fetches === afterFirst, 'повторный показ идёт из кэша — без лишних запросов');
+provider.invalidate();
+await provider.vehicles({ id: 'bus:85', city: 'krsk', kind: 'bus', number: '85', sourceId: '85', from: '', to: '', stopsCount: 2 });
+ok(fetches === afterFirst + 1, 'после «Обновить» срез перечитывается заново', `fetches=${fetches}`);
+loadSnapshot(false);
+
+console.log('\n== Демо: движение в метрах, а не в остановках ==');
+const demo = new DemoProvider();
+const demoRoutes = await demo.routes();
+const route85 = demoRoutes.find((r) => r.number === '85' && r.kind === 'bus');
+const first = await demo.vehicles(route85);
+ok(first.length > 0, 'на 85-м есть машины', `n=${first.length}`);
+const near = first.filter((v) => v.meters <= 1200);
+ok(near.length > 0, 'расстояния до остановок правдоподобны (≤ 1,2 км)', near.map((v) => v.meters).join(','));
+const maxMeters = Math.max(...first.map((v) => v.meters));
+ok(maxMeters < 6000, 'нет «телепорта» через полмаршрута', `max=${maxMeters}`);
+
+// За 10 «секунд» машина проходит ~85 м, а не несколько остановок
+const before = new Map(first.map((v) => [v.id, v.stopIndex * 10000 + v.meters]));
+demo['lastTick'] = Date.now() - 10_000;
+const later = await demo.vehicles(route85);
+let skipped = 0;
+for (const v of later) {
+  const prevIndex = Math.floor((before.get(v.id) ?? 0) / 10000);
+  if (v.stopIndex - prevIndex > 1) skipped++;
+}
+ok(skipped === 0, 'за 10 секунд машина не проскакивает остановки', `skipped=${skipped}`);
 
 rmSync(work, { recursive: true, force: true });
 console.log(failures ? `\nПРОВАЛЕНО проверок: ${failures}` : '\nВсе проверки парсера пройдены');
