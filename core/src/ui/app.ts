@@ -741,12 +741,12 @@ export class BusApp {
           h(
             'div',
             { class: 'card__hint', style: { marginTop: '4px' } },
-            'Портал не отдаёт CORS-заголовки, поэтому сайт читает срез данных, который GitHub Actions собирает каждые 10 минут.',
+            'Портал не отдаёт CORS-заголовки, поэтому по умолчанию сайт читает срез, который GitHub Actions собирает каждые 10 минут. Включите свой прокси ниже — и данные пойдут напрямую от портала, всегда свежие.',
           ),
           h(
             'div',
             { class: 'switch-row' },
-            h('div', { class: 'row__grow' }, h('div', { class: 'row__title' }, 'Свой прокси вместо среза')),
+            h('div', { class: 'row__grow' }, h('div', { class: 'row__title' }, 'Свой прокси вместо среза'), h('div', { class: 'card__hint' }, 'Прямые живые данные портала, без задержки среза')),
             h('div', {
               class: `switch${s.proxyEnabled ? ' switch--on' : ''}`,
               role: 'switch',

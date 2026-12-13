@@ -3,7 +3,7 @@ import type { TransitProvider } from './provider';
 import { KrskProvider } from './krsk';
 import { DemoProvider } from '../data/demo';
 import { SnapshotProvider } from './snapshot';
-import { isNativeHttp } from './http';
+import { getProxy, isNativeHttp } from './http';
 
 export * from './types';
 export * from './provider';
@@ -49,7 +49,10 @@ export function createProvider(mode: DataMode): TransitProvider {
     return demo;
   }
   if (!isNativeHttp() && typeof fetch === 'function') {
-    // В браузере источники недоступны напрямую (нет CORS) — читаем снапшот CI.
+    // В браузере источники не отдают CORS. Если пользователь включил свой
+    // прокси в настройках — читаем портал напрямую через него (так данные
+    // всегда свежие), иначе берём срез, который собирает CI.
+    if (getProxy().enabled && getProxy().template) return new KrskProvider();
     return new SnapshotProvider();
   }
   return new KrskProvider();
