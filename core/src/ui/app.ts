@@ -516,7 +516,6 @@ export class BusApp {
     }
 
     const dirVehicles = this.vehicles;
-    const otherCount = dirVehicles.filter((v) => v.direction !== this.direction && !v.atEndstop).length;
     if (this.vehiclesStatus === 'ok' && !dirVehicles.length) {
       const demo = this.store.get().mode === 'demo';
       body.append(
@@ -549,7 +548,6 @@ export class BusApp {
           vehicles: dirVehicles,
           direction: this.direction,
           directionCount: 2,
-          otherCount,
           onDirection: (dir) => {
             if (this.direction === dir) return;
             this.direction = dir;
@@ -597,7 +595,7 @@ export class BusApp {
     // идущей обратно, берём зеркальный индекс, иначе подпись «подъезжает к»
     // покажет остановку с другого конца маршрута.
     const list = this.stops;
-    const otherWay = v.direction !== this.direction && !v.atEndstop;
+    const otherWay = v.direction !== this.direction;
     const idx = otherWay ? Math.max(0, list.length - v.stopIndex) : v.stopIndex;
     const next = list[Math.min(idx, list.length - 1)];
     body.append(

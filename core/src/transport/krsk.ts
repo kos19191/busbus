@@ -244,12 +244,19 @@ export function parseKrskPayload(raw: KrkPayload | null | undefined, query: stri
       const key = String(row.ts_numb ?? '').trim();
       if (key && seen.has(key)) continue;
       if (key) seen.add(key);
+      // dgt — положение вдоль маршрута, 0…1000: 0 — начало направления A,
+      // 1000 — его конец (он же начало B). По нему ставим машину на конечной
+      // в правильный конец схемы, а не всегда наверх.
+      const len = (stops[dir] ?? []).length;
+      const dgt = typeof row.dgt === 'number' ? Math.min(1000, Math.max(0, row.dgt)) : 0;
+      // 0 — перед первой остановкой, len — за последней (машина на конечной)
+      const pos = Math.round((dir === 'A' ? dgt / 1000 : 1 - dgt / 1000) * len);
       vehicles.push({
         id: `krsk:end:${row.ts_id ?? row.ts_numb ?? ''}`,
         number: String(row.ts_numb ?? '').trim(),
         model: String(row.ts_model ?? '').trim() || undefined,
         direction: dir,
-        stopIndex: 0,
+        stopIndex: pos,
         atEndstop: true,
       });
     }

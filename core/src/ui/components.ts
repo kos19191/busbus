@@ -100,8 +100,6 @@ export interface LineViewOptions {
   onStop: (stop: RouteStop) => void;
   onVehicle: (vehicle: Vehicle) => void;
   selectedVehicleId?: string | null;
-  /** Сколько машин идёт в обратную сторону (их показываем тоже, но серее) */
-  otherCount?: number;
   /** Начальная остановка направления A (для подписи «туда») */
   from: string;
   /** Конечная остановка направления A (для подписи «обратно») */
@@ -113,7 +111,7 @@ export interface LineViewOptions {
 }
 
 export function lineView(opts: LineViewOptions): HTMLElement {
-  const { stops, vehicles, direction, directionCount, onDirection, onStop, onVehicle, selectedVehicleId, to, dirFrom, dirTo, otherCount = 0 } = opts;
+  const { stops, vehicles, direction, directionCount, onDirection, onStop, onVehicle, selectedVehicleId, to, dirFrom, dirTo } = opts;
   const root = h('div', { class: 'line' });
 
   // Переключатель направления
@@ -137,7 +135,7 @@ export function lineView(opts: LineViewOptions): HTMLElement {
 
   if (directionCount > 1 && vehicles.length) {
     const own = vehicles.filter((v) => v.direction === direction).length;
-    const other = otherCount;
+    const other = vehicles.length - own;
     root.append(
       h(
         'div',
@@ -158,24 +156,22 @@ export function lineView(opts: LineViewOptions): HTMLElement {
   const byIndex = new Map<number, Vehicle[]>();
   const total = stops.length;
   for (const v of vehicles) {
-    const otherWay = v.direction !== direction && !v.atEndstop;
+    const otherWay = v.direction !== direction;
     const raw = Math.min(Math.max(0, v.stopIndex), total);
     const idx = otherWay ? Math.max(0, total - raw) : raw;
     byIndex.set(idx, [...(byIndex.get(idx) ?? []), v]);
   }
-  const atEndstop = vehicles.filter((v) => v.atEndstop);
 
   // машины «до первой остановки»
   const head = byIndex.get(0) ?? [];
-  if (head.length || atEndstop.length) {
+  if (head.length) {
     root.append(
       h(
         'div',
         { class: 'line__start' },
-        ...(head.length
-          ? head.map((v) => vehiclePill(v, false, () => onVehicle(v), v.id === selectedVehicleId, v.direction !== direction))
-          : []),
-        ...(atEndstop.length ? atEndstop.map((v) => vehiclePill(v, true, () => onVehicle(v), v.id === selectedVehicleId)) : []),
+        ...head.map((v) =>
+          vehiclePill(v, !!v.atEndstop, () => onVehicle(v), v.id === selectedVehicleId, v.direction !== direction && !v.atEndstop),
+        ),
       ),
     );
   }
@@ -193,13 +189,15 @@ export function lineView(opts: LineViewOptions): HTMLElement {
           : null,
       ),
     );
-    const here = (byIndex.get(i + 1) ?? []).filter((v) => !v.atEndstop);
+    const here = byIndex.get(i + 1) ?? [];
     if (here.length) {
       row.append(
         h(
           'div',
           { class: 'line__vehicles' },
-          ...here.map((v) => vehiclePill(v, false, () => onVehicle(v), v.id === selectedVehicleId, v.direction !== direction)),
+          ...here.map((v) =>
+            vehiclePill(v, !!v.atEndstop, () => onVehicle(v), v.id === selectedVehicleId, v.direction !== direction && !v.atEndstop),
+          ),
         ),
       );
     }

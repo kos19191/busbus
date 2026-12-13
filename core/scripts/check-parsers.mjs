@@ -78,6 +78,54 @@ ok(live.vehicles.length === 2, 'две машины: на линии и на к�
 ok(live.vehicles[0].meters === 370, '«менее 370 метров» → 370', live.vehicles[0].meters);
 ok(live.vehicles[0].stopIndex === 2, 'машина едет ко второй остановке (индекс 2)', live.vehicles[0].stopIndex);
 ok(live.vehicles[1].atEndstop === true, 'машина на конечной помечена');
+
+// ts_endstop словарём по направлениям: конечная в конце A и в начале A
+const dict = parseKrskPayload(
+  {
+    forecast: '10:00',
+    ts_line: { A: [{ obj: 'stop', st_title: 'Первая' }, { obj: 'stop', st_title: 'Вторая' }, { obj: 'stop', st_title: 'Третья' }] },
+    ts_endstop: {
+      A: [{ obj: 'ts', ts_id: 11, ts_numb: '11', dgt: 1000 }],
+      B: [{ obj: 'ts', ts_id: 12, ts_numb: '12', dgt: 1000 }],
+    },
+  },
+  '85',
+  'bus',
+);
+const endA = dict.vehicles.find((v) => v.number === '11');
+const endB = dict.vehicles.find((v) => v.number === '12');
+ok(endA?.direction === 'A' && endA?.atEndstop === true, 'конечная A — на своём направлении');
+ok(endA?.stopIndex === 3, 'конечная A стоит в конце схемы, а не наверху', endA?.stopIndex);
+ok(endB?.stopIndex === 0, 'конечная B зеркалится в начало схемы', endB?.stopIndex);
+
+// дубль «в линии и на конечной» схлопывается по бортовому номеру
+const dup = parseKrskPayload(
+  {
+    ts_line: { A: [{ obj: 'stop', st_title: 'Первая' }, { obj: 'ts', ts_id: 5, ts_numb: '77', ts_coment: 'менее 90 метров' }] },
+    ts_endstop: [{ obj: 'ts', ts_id: 5, ts_numb: '77' }],
+  },
+  '85',
+  'bus',
+);
+ok(dup.vehicles.length === 1, 'одна машина — одна плашка, даже если пришла дважды', dup.vehicles.length);
+
+// время сервера с секундами и «нет навигации» — не ошибка, а позиция без свежих координат
+const secs = parseKrskPayload(
+  {
+    forecast: '16:23:40',
+    ts_line: {
+      A: [
+        { obj: 'stop', st_title: 'Первая', st_arrive: '16:25' },
+        { obj: 'ts', ts_id: 9, ts_numb: '99', ts_coment: 'нет навигации более 2 мин.' },
+      ],
+    },
+  },
+  '85',
+  'bus',
+);
+ok(secs.vehicles.length === 1, 'машина без свежей навигации остаётся на линии');
+ok(secs.vehicles[0].noSignal === true && secs.vehicles[0].meters === undefined, '«нет навигации» не выдаётся за расстояние');
+ok(secs.stops.A[0].eta?.minutes === 2, 'время сервера с секундами даёт прогноз', secs.stops.A[0].eta?.minutes);
 ok(live.stops.A[0].eta?.minutes === 1, 'прогноз первой остановки — 1 мин', live.stops.A[0].eta?.minutes);
 
 console.log('\n== Вид транспорта по номеру ==');
