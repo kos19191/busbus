@@ -230,8 +230,10 @@ export function parseKrskPayload(raw: KrkPayload | null | undefined, query: stri
     stops[dir] = list;
   }
 
-  // Машина иногда попадает и в ts_line, и в ts_endstop — не показываем её дважды
-  const seen = new Set(vehicles.map((v) => `${v.number}|${v.direction}`));
+  // Машина иногда попадает и в ts_line, и в ts_endstop — не показываем её дважды.
+  // Направление конечной в разных ответах трактуется и как «A», и как «B»,
+  // поэтому ключ — только бортовой номер.
+  const seen = new Set(vehicles.map((v) => v.number));
   // ts_endstop приходит либо массивом, либо словарём по направлениям
   const endGroups: [string, KrkRow[]][] = Array.isArray(data.ts_endstop)
     ? [['A', data.ts_endstop]]
@@ -239,9 +241,9 @@ export function parseKrskPayload(raw: KrkPayload | null | undefined, query: stri
   for (const [dir, rows] of endGroups) {
     for (const row of rows) {
       if (!row || row.obj !== 'ts') continue;
-      const key = `${String(row.ts_numb ?? '').trim()}|${dir}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
+      const key = String(row.ts_numb ?? '').trim();
+      if (key && seen.has(key)) continue;
+      if (key) seen.add(key);
       vehicles.push({
         id: `krsk:end:${row.ts_id ?? row.ts_numb ?? ''}`,
         number: String(row.ts_numb ?? '').trim(),
