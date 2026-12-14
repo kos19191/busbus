@@ -71,6 +71,26 @@ jobs:
           "$BT/aapt2" dump badging ci/apk/busbus.apk | head -3
           ls -la ci/apk
 
+      # Защита от рассинхрона: тег может указывать на коммит, где версия в
+      # version.properties ещё старая — тогда релиз выйдет с чужим APK.
+      - name: Verify tag matches version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          set -e
+          TAG_VER="${GITHUB_REF_NAME#v}"
+          FILE_VER=$(grep -E '^versionName=' apk/version.properties | cut -d= -f2)
+          BUNDLE_VER=$(grep -oE 'version:"v[0-9.]+"' apk/app/src/main/assets/index.html \
+            | head -1 | grep -oE '[0-9.]+')
+          echo "тег: $TAG_VER | version.properties: $FILE_VER | бандл: $BUNDLE_VER"
+          [ "$TAG_VER" = "$FILE_VER" ] || {
+            echo "::error::Тег $TAG_VER не совпадает с versionName=$FILE_VER в apk/version.properties"
+            exit 1
+          }
+          [ "$TAG_VER" = "$BUNDLE_VER" ] || {
+            echo "::error::Тег $TAG_VER не совпадает с версией бандла $BUNDLE_VER"
+            exit 1
+          }
+
       - name: Publish release
         if: startsWith(github.ref, 'refs/tags/v')
         env:
