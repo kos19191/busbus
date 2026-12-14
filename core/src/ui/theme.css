@@ -339,6 +339,13 @@ a {
   display: none;
 }
 
+/* Ряд пресетов в настройках: переносим на новую строку, а не прокручиваем */
+.chip-row--wrap {
+  flex-wrap: wrap;
+  overflow: visible;
+  padding-bottom: 0;
+}
+
 .chip {
   display: inline-flex;
   align-items: center;

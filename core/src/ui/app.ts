@@ -4,7 +4,7 @@ import { setProxy } from '../transport/http';
 import type { DataMode, Route, RouteStop, Stop, StopBoard, TransportKind, Vehicle } from '../transport/types';
 import { CITY, KIND_COLOR, KIND_LABEL } from '../transport/types';
 import { krkCatalogEntry, krkStaticStops } from '../transport/krsk';
-import { Store, type SelectionState } from './store';
+import { Store, defaultRefreshSec, normalizeRefreshSec, type SelectionState } from './store';
 import { h, clear } from './dom';
 import { alertDialog } from './dialogs';
 import {
@@ -291,17 +291,35 @@ export class BusApp {
     this.renderSheet();
   }
 
+  /**
+   * Автообновление экрана маршрута. Интервал задаёт пользователь в настройках
+   * (5 с, 10 с или любое своё значение); 0 — выключено, обновление только
+   * кнопкой. Демо-режим тоже обновляется, иначе машины «замирают».
+   */
   private startPolling(): void {
     this.stopPolling();
-    const ms = this.store.get().mode === 'demo' ? 2000 : 15_000;
+    const sec = this.refreshSeconds();
+    if (sec <= 0) return; // автообновление выключено
     this.pollTimer = window.setInterval(() => {
       if (this.view === 'route' || this.view === 'vehicle') void this.refresh();
-    }, ms);
+    }, sec * 1000);
+  }
+
+  /** Текущий интервал автообновления в секундах (0 — выключено). */
+  refreshSeconds(): number {
+    const s = this.store.get();
+    return normalizeRefreshSec(s.refreshSec, defaultRefreshSec(s.mode));
+  }
+
+  /** Пользователь поменял интервал — перезапускаем таймер на новом значении. */
+  applyRefreshInterval(): void {
+    if (this.view === 'route' || this.view === 'vehicle') this.startPolling();
   }
 
   private stopPolling(): void {
     if (this.pollTimer !== null) {
-      clearInterval(this.pollTimer);
+      // тот же объект, что и при создании: window.setInterval ↔ window.clearInterval
+      window.clearInterval(this.pollTimer);
       this.pollTimer = null;
     }
   }
@@ -777,6 +795,60 @@ export class BusApp {
           }),
         ),
         h('div', { class: 'settings-note' }, s.mode === 'demo' ? 'Выключите, чтобы видеть реальные автобусы.' : `Источник: ${CITY.sourceUrl}`),
+      ),
+    );
+
+    // Автообновление: общее для демо и живого режима, значение запоминается
+    const sec = this.refreshSeconds();
+    const preset = (value: number) =>
+      h(
+        'button',
+        {
+          class: `chip${sec === value ? ' chip--active' : ''}`,
+          type: 'button',
+          onClick: () => {
+            this.store.set({ refreshSec: value });
+            this.applyRefreshInterval();
+            this.renderSheet();
+          },
+        },
+        value === 0 ? 'выкл' : `${value} с`,
+      );
+    body.append(
+      h(
+        'div',
+        { class: 'card' },
+        h('div', { class: 'row__title' }, 'Автообновление'),
+        h(
+          'div',
+          { class: 'card__hint', style: { marginTop: '4px' } },
+          'Как часто обновлять машины и прогнозы на экране маршрута. Демо по умолчанию — раз в 5 секунд.',
+        ),
+        h('div', { class: 'chip-row chip-row--wrap', style: { marginTop: '10px' } }, ...[0, 5, 10, 15, 30, 60].map(preset)),
+        h(
+          'div',
+          { class: 'field', style: { marginTop: '10px' } },
+          h('label', { class: 'field__label' }, 'Своё значение, секунд (1–600)'),
+          h('input', {
+            class: 'input',
+            type: 'number',
+            inputmode: 'numeric',
+            min: '1',
+            max: '600',
+            value: sec > 0 ? String(sec) : '',
+            placeholder: 'например 7',
+            onBlur: (e: Event) => {
+              const raw = (e.target as HTMLInputElement).value.trim();
+              if (!raw) return;
+              const next = normalizeRefreshSec(raw, this.refreshSeconds());
+              this.store.set({ refreshSec: next });
+              this.applyRefreshInterval();
+              this.renderSheet();
+              this.toast(next === 0 ? 'Автообновление выключено' : `Обновление раз в ${next} с`);
+            },
+          }),
+          h('div', { class: 'card__hint' }, sec === 0 ? 'Сейчас автообновление выключено — работает кнопка ⟳.' : `Сейчас: каждые ${sec} с.`),
+        ),
       ),
     );
     if (this.opts.platform === 'web') {

@@ -28,7 +28,7 @@ writeFileSync(
 export { installAndroidBridge, isNativeHttp, setHttpImpl } from '${join(root, 'core/src/transport/http.ts').replace(/\\/g, '/')}';
 export { loadSnapshot, SnapshotProvider } from '${join(root, 'core/src/transport/snapshot.ts').replace(/\\/g, '/')}';
 export { DemoProvider } from '${join(root, 'core/src/data/demo.ts').replace(/\\/g, '/')}';
-export { Store } from '${join(root, 'core/src/ui/store.ts').replace(/\\/g, '/')}';
+export { Store, normalizeRefreshSec, defaultRefreshSec, REFRESH_DEMO_SEC, REFRESH_LIVE_SEC } from '${join(root, 'core/src/ui/store.ts').replace(/\\/g, '/')}';
 `,
 );
 await build({
@@ -51,6 +51,10 @@ const {
   SnapshotProvider,
   DemoProvider,
   Store,
+  normalizeRefreshSec,
+  defaultRefreshSec,
+  REFRESH_DEMO_SEC,
+  REFRESH_LIVE_SEC,
 } = await import('file://' + bundle);
 
 let failures = 0;
@@ -275,6 +279,32 @@ mem.clear();
 mem.set('busbus.settings.v2', JSON.stringify({ theme: 'light', favorites: [] }));
 store = new Store();
 ok(store.get().theme === 'light', 'тема переживает запись служебного флага', store.get().theme);
+
+console.log('\n== Автообновление: интервал из настроек ==');
+ok(REFRESH_DEMO_SEC === 5, 'в демо по умолчанию 5 секунд', String(REFRESH_DEMO_SEC));
+ok(REFRESH_LIVE_SEC === 15, 'в живом режиме по умолчанию 15 секунд', String(REFRESH_LIVE_SEC));
+ok(defaultRefreshSec('demo') === 5 && defaultRefreshSec('live') === 15, 'интервал по умолчанию зависит от режима');
+
+// любое значение в разумных пределах, 0 — выключено
+ok(normalizeRefreshSec(7, 5) === 7, 'своё значение 7 с принимается', String(normalizeRefreshSec(7, 5)));
+ok(normalizeRefreshSec('10', 5) === 10, 'строка из поля ввода приводится к числу', String(normalizeRefreshSec('10', 5)));
+ok(normalizeRefreshSec(0, 5) === 0, '0 выключает автообновление', String(normalizeRefreshSec(0, 5)));
+ok(normalizeRefreshSec(-3, 5) === 1, 'отрицательное значение поднимается до 1 с', String(normalizeRefreshSec(-3, 5)));
+ok(normalizeRefreshSec(99999, 5) === 600, 'слишком большое обрезается до 600 с', String(normalizeRefreshSec(99999, 5)));
+ok(normalizeRefreshSec('abc', 5) === 5, 'мусор в поле не ломает настройку', String(normalizeRefreshSec('abc', 5)));
+ok(normalizeRefreshSec('', 9) === 9, 'пустое поле сохраняет прежнее значение', String(normalizeRefreshSec('', 9)));
+ok(normalizeRefreshSec(7.6, 5) === 8, 'дробное значение округляется', String(normalizeRefreshSec(7.6, 5)));
+
+// настройка переживает перезапуск
+mem.clear();
+store = new Store();
+ok(store.get().refreshSec === 5, 'свежая установка: 5 с', String(store.get().refreshSec));
+store.set({ refreshSec: 12 });
+ok(new Store().get().refreshSec === 12, 'выбранный интервал сохраняется между запусками', String(new Store().get().refreshSec));
+// сохранённый ранее мусор не ломает приложение
+mem.clear();
+mem.set('busbus.settings.v2', JSON.stringify({ refreshSec: 'ppp' }));
+ok(new Store().get().refreshSec === 5, 'битое сохранённое значение заменяется умолчанием', String(new Store().get().refreshSec));
 
 console.log('\n== Демо: движение в метрах, а не в остановках ==');
 const demo = new DemoProvider();

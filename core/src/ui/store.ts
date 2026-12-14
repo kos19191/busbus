@@ -9,9 +9,37 @@ export interface Settings {
   favorites: string[];
   recent: string[];
   showDemoNotice: boolean;
+  /**
+   * Как часто обновлять машины на экране маршрута, секунды.
+   * 0 — не обновлять автоматически (только кнопкой).
+   */
+  refreshSec: number;
 }
 
 const KEY = 'busbus.settings.v2';
+
+/** Значения по умолчанию: демо — бодрое, живой источник — щадящее к порталу. */
+export const REFRESH_DEMO_SEC = 5;
+export const REFRESH_LIVE_SEC = 15;
+/** Границы ручного ввода: чаще секунды смысла нет, реже 10 минут — уже «вручную». */
+export const REFRESH_MIN_SEC = 1;
+export const REFRESH_MAX_SEC = 600;
+
+/** Привести введённое значение к допустимому. */
+export function normalizeRefreshSec(value: unknown, fallback: number): number {
+  // Пустая строка — это «поле очистили», а не «ноль секунд»: Number('') === 0,
+  // и без этой проверки автообновление молча выключалось.
+  if (value === '' || value === null || value === undefined) return fallback;
+  const n = Math.round(Number(value));
+  if (!Number.isFinite(n)) return fallback;
+  if (n === 0) return 0; // 0 — автообновление выключено
+  return Math.min(REFRESH_MAX_SEC, Math.max(REFRESH_MIN_SEC, n));
+}
+
+/** Интервал по умолчанию для режима. */
+export function defaultRefreshSec(mode: DataMode): number {
+  return mode === 'demo' ? REFRESH_DEMO_SEC : REFRESH_LIVE_SEC;
+}
 
 /**
  * Демо-режим — стартовый: приложение сразу показывает маршруты, машины и
@@ -26,6 +54,7 @@ const DEFAULTS: Settings = {
   favorites: [],
   recent: [],
   showDemoNotice: true,
+  refreshSec: REFRESH_DEMO_SEC,
 };
 
 /**
@@ -34,6 +63,7 @@ const DEFAULTS: Settings = {
  * не добавлял. Убираем этот один id один раз, личные закладки не трогаем.
  */
 const LEGACY_FAVORITE = 'bus:85';
+
 /** Флаг «уже чистили избранное» переезжает вместе с настройками. */
 const CLEANED_FLAG = 'favoritesCleaned';
 
@@ -46,6 +76,7 @@ export class Store {
   constructor() {
     this.state = { ...DEFAULTS, ...this.read() };
     if (!this.state.proxyTemplate) this.state.proxyTemplate = DEFAULTS.proxyTemplate;
+    this.state.refreshSec = normalizeRefreshSec(this.state.refreshSec, defaultRefreshSec(this.state.mode));
     this.migrate();
   }
 
