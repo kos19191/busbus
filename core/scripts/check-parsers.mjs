@@ -28,6 +28,7 @@ writeFileSync(
 export { installAndroidBridge, isNativeHttp, setHttpImpl } from '${join(root, 'core/src/transport/http.ts').replace(/\\/g, '/')}';
 export { loadSnapshot, SnapshotProvider } from '${join(root, 'core/src/transport/snapshot.ts').replace(/\\/g, '/')}';
 export { DemoProvider } from '${join(root, 'core/src/data/demo.ts').replace(/\\/g, '/')}';
+export { Store } from '${join(root, 'core/src/ui/store.ts').replace(/\\/g, '/')}';
 `,
 );
 await build({
@@ -49,6 +50,7 @@ const {
   loadSnapshot,
   SnapshotProvider,
   DemoProvider,
+  Store,
 } = await import('file://' + bundle);
 
 let failures = 0;
@@ -190,6 +192,43 @@ await provider.vehicles({ id: 'bus:85', city: 'krsk', kind: 'bus', number: '85',
 ok(fetches === afterFirst + 1, 'после «Обновить» срез перечитывается заново', `fetches=${fetches}`);
 loadSnapshot(false);
 
+console.log('\n== Настройки: демо по умолчанию и чистое избранное ==');
+// эмуляция localStorage: в Node его нет, а Store читает его при создании
+const mem = new Map();
+globalThis.localStorage = {
+  getItem: (k) => (mem.has(k) ? mem.get(k) : null),
+  setItem: (k, v) => mem.set(k, String(v)),
+  removeItem: (k) => mem.delete(k),
+};
+let store = new Store();
+ok(store.get().mode === 'demo', 'первый запуск открывается в демо-режиме', store.get().mode);
+ok(store.get().favorites.length === 0, 'в избранном на старте пусто', JSON.stringify(store.get().favorites));
+
+// у тех, кто уже открывал приложение, 85-й лежал в localStorage как «дефолт»
+mem.set('busbus.settings.v2', JSON.stringify({ mode: 'live', favorites: ['bus:85', 'tram:6тр'] }));
+store = new Store();
+ok(store.get().favorites.includes('tram:6тр'), 'личные закладки не страдают', JSON.stringify(store.get().favorites));
+ok(store.get().mode === 'live', 'выбранный пользователем живой режим не сбрасывается', store.get().mode);
+
+// важно: миграция не должна «самозакрываться» на свежей установке, иначе
+// у человека с уже сохранёнными настройками 85-й так и останется в списке
+mem.clear();
+mem.set('busbus.settings.v2', JSON.stringify({ mode: 'live', favorites: ['bus:85', 'tram:6тр'] }));
+store = new Store();
+ok(!store.get().favorites.includes('bus:85'), '85-й убирается и в сохранённых настройках', JSON.stringify(store.get().favorites));
+ok(JSON.parse(mem.get('busbus.settings.v2')).favoritesCleaned === true, 'флаг чистки записан вместе с настройками');
+
+// вернул вручную после миграции — это его выбор, не трогаем
+store.toggleFavorite('bus:85');
+store = new Store();
+ok(store.get().favorites.includes('bus:85'), 'после миграции 85-й можно добавить обратно', JSON.stringify(store.get().favorites));
+
+// служебный флаг не должен съедать остальные настройки
+mem.clear();
+mem.set('busbus.settings.v2', JSON.stringify({ theme: 'light', favorites: [] }));
+store = new Store();
+ok(store.get().theme === 'light', 'тема переживает запись служебного флага', store.get().theme);
+
 console.log('\n== Демо: движение в метрах, а не в остановках ==');
 const demo = new DemoProvider();
 const demoRoutes = await demo.routes();
@@ -211,6 +250,24 @@ for (const v of later) {
   if (v.stopIndex - prevIndex > 1) skipped++;
 }
 ok(skipped === 0, 'за 10 секунд машина не проскакивает остановки', `skipped=${skipped}`);
+
+// Прогнозы на остановках должны идти от машины, а не от начала маршрута
+const r21 = demoRoutes.find((r) => r.number === '21' && r.kind === 'bus');
+const d21 = demo['demos'].find((d) => d.route.number === '21' && d.route.kind === 'bus');
+const stops21 = await demo.routeStops(r21, 'A');
+const withEta = stops21.filter((s) => s.eta?.minutes !== undefined);
+ok(withEta.length > 0, 'в демо есть прогнозы на остановках', `${withEta.length}/${stops21.length}`);
+ok(
+  withEta.every((s) => s.eta.minutes >= 1),
+  'прогноз не бывает «сейчас» на остановке, до которой ещё ехать',
+);
+const mins = withEta.map((s) => s.eta.minutes);
+ok(
+  mins.every((m, i) => i === 0 || m >= mins[i - 1]),
+  'время прибытия растёт по ходу маршрута',
+  mins.slice(0, 8).join(','),
+);
+ok(d21.count >= 3, 'на 21-м (10,6 км) хотя бы три машины, а не две', `count=${d21.count}`);
 
 rmSync(work, { recursive: true, force: true });
 console.log(failures ? `\nПРОВАЛЕНО проверок: ${failures}` : '\nВсе проверки парсера пройдены');

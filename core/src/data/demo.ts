@@ -86,6 +86,16 @@ function sideOf(demo: DemoRoute, direction: 'A' | 'B'): { list: RouteStop[]; leg
     : { list: demo.stopsB, legs: demo.legsB };
 }
 
+/** Прогноз «через N минут» в формате жилого ответа портала. */
+function arrivalAt(nowMin: number, minutes: number): Arrival {
+  const target = nowMin + minutes;
+  return {
+    stop: '',
+    minutes,
+    time: `${String(Math.floor(target / 60) % 24).padStart(2, '0')}:${String(target % 60).padStart(2, '0')}`,
+  };
+}
+
 /** «520 метров», «1,2 км» — как на портале, но по-русски. */
 function formatDistance(meters: number): string {
   if (meters >= 1000) return `${(meters / 1000).toFixed(1).replace('.', ',')} км`;
@@ -203,7 +213,23 @@ export class DemoProvider implements TransitProvider {
   async routeStops(route: Route, direction = 'A'): Promise<RouteStop[]> {
     const demo = this.demoOf(route);
     if (!demo) return [];
-    return direction === 'B' ? demo.stopsB : demo.stopsA;
+    const dir: 'A' | 'B' = direction === 'B' ? 'B' : 'A';
+    const { list, legs } = sideOf(demo, dir);
+    const nowMin = this.cityMinutes();
+    // Прогнозы показываем от ближайшей машины — и только на остановках
+    // впереди неё. Портал присылает `st_arrive` именно так: когда машина
+    // проехала остановку, времени прибытия у неё уже нет.
+    const nearest = this.sim
+      .filter((v) => v.demo === demo && v.direction === dir)
+      .reduce((best: SimVehicle | undefined, v) => (!best || v.pos < best.pos ? v : best), undefined);
+    if (!nearest) return list;
+    return list.map((stop, index) => {
+      const ahead = distanceToStop(legs, index) - nearest.pos;
+      // Проехали или машина стоит прямо у неё — прогонза иначе врёт
+      if (ahead <= 0) return stop;
+      const minutes = Math.max(1, Math.round(ahead / CRUISE / 60));
+      return { ...stop, eta: arrivalAt(nowMin, minutes) };
+    });
   }
 
   async vehicles(route: Route): Promise<Vehicle[]> {
@@ -381,7 +407,11 @@ function buildDemos(): DemoRoute[] {
     // 2–4 машины на обычный маршрут, больше — на «витринные».
     // С одной машиной маршрут в демо выглядел пустым, как только она уезжала
     // на обратную сторону или в середину линии.
-    const count = DEMO_FEATURED[key] ?? 2 + (a.length % 3);
+    // Число машин зависит от длины линии: на 17-километровый маршрут двух
+    // машин мало, а «5 машин» на коротком выглядят гуще, чем в жизни.
+    const km = entry.legs?.[dirs[0]] ? entry.legs[dirs[0]].reduce((sum, m) => sum + m, 0) / 1000 : 0;
+    const byLength = km ? Math.round(km / 4.2) : 3; // ~4 км на машину в одну сторону
+    const count = DEMO_FEATURED[key] ?? Math.min(6, Math.max(2, byLength));
     out.push({
       route: {
         id: `${entry.kind}:${entry.number}`,
