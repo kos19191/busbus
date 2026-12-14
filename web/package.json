@@ -1,6 +1,6 @@
 {
   "name": "busbus-web",
-  "version": "1.3.3",
+  "version": "1.3.4",
   "description": "BusBus — веб-версия и PWA (GitHub Pages)",
   "main": "index.js",
   "scripts": {
