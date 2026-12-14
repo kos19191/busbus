@@ -192,6 +192,53 @@ await provider.vehicles({ id: 'bus:85', city: 'krsk', kind: 'bus', number: '85',
 ok(fetches === afterFirst + 1, 'после «Обновить» срез перечитывается заново', `fetches=${fetches}`);
 loadSnapshot(false);
 
+// Срез снимается раз в 10 минут: прогнозы в нём к моменту просмотра уже
+// устарели. Поэтому время прибытия из среза не показываем совсем — иначе
+// приложение врёт относительно официального, где данные живые.
+let fetchCount = 0;
+setHttpImpl(async () => {
+  fetchCount++;
+  return {
+    status: 200,
+    text: JSON.stringify({
+      at: Date.now(),
+      cities: {
+        krsk: {
+          city: 'krsk',
+          at: Date.now(),
+          source: 'test',
+          vehicles: [],
+          routes: [
+            {
+              routeId: 'bus:85',
+              directions: {
+                A: [
+                  { name: 'Первая', eta: { stop: 'Первая', time: '10:00', minutes: 5 } },
+                  { name: 'Вторая', eta: { stop: 'Вторая', time: '10:03', minutes: 8 } },
+                ],
+              },
+            },
+          ],
+          stops: [],
+          boards: {},
+        },
+      },
+    }),
+    headers: {},
+  };
+});
+const snapForEta = new SnapshotProvider();
+const staleStops = await snapForEta.routeStops(
+  { id: 'bus:85', city: 'krsk', kind: 'bus', number: '85', sourceId: '85', from: '', to: '', stopsCount: 2 },
+  'A',
+);
+ok(staleStops.length > 0, 'срез всё равно отдаёт список остановок', `n=${staleStops.length}`);
+ok(
+  staleStops.every((s) => s.eta === undefined),
+  'просроченные прогнозы из среза не показываются как текущие',
+  JSON.stringify(staleStops.map((s) => s.eta?.minutes)),
+);
+
 console.log('\n== Настройки: демо по умолчанию и чистое избранное ==');
 // эмуляция localStorage: в Node его нет, а Store читает его при создании
 const mem = new Map();

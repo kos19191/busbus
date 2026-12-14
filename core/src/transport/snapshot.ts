@@ -121,13 +121,15 @@ export class SnapshotProvider implements TransitProvider {
   }
 
   async routeStops(route: Route, direction = 'A'): Promise<RouteStop[]> {
+    // Прогнозы из среза не показываем: файл снят до десяти минут назад, и к
+    // моменту открытия маршрута машины уже уехали — время на остановках было
+    // бы заведомо неверным. Сами остановки берём из каталога, а свежесть
+    // данных честно пишем в подвале («срез на …»). В APK источник прямой,
+    // и там прогнозы приходят настоящие.
     try {
-      const data = await this.cityData();
-      const hit = data.routes.find((r) => r.routeId === route.id);
-      const live = hit?.directions?.[direction];
-      if (live?.length) return live;
+      await this.cityData();
     } catch {
-      /* без снапшота показываем каталог */
+      /* без среза тоже работает: каталог уже вшит в приложение */
     }
     return krkStaticStops(route.id, direction);
   }
