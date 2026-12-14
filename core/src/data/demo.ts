@@ -153,8 +153,12 @@ export class DemoProvider implements TransitProvider {
         const direction = i % 2 === 1 ? 'B' : 'A';
         const { list, legs } = sideOf(demo, direction);
         const total = directionLength(list, legs);
-        // равномерно по линии, но с разным сдвигом, чтобы машины не «слипались»
-        const share = ((Math.floor(i / 2) + 0.5 + (n % 5) * 0.12) % Math.max(1, list.length - 1)) / Math.max(1, list.length - 1);
+        // Раскладываем по расстоянию, а не по индексу остановки: иначе все
+        // машины одной стороны кучковались в начале списка (делили путь на
+        // «число остановок» и уезжали в первые 6 из 42).
+        const perSide = Math.ceil(count / 2);
+        const slot = Math.floor(i / 2);
+        const share = perSide > 0 ? ((slot + 0.5 + (n % 5) * 0.06) % perSide) / perSide : 0;
         this.sim.push({
           id: `demo-${n}`,
           demo,
@@ -216,18 +220,20 @@ export class DemoProvider implements TransitProvider {
     const dir: 'A' | 'B' = direction === 'B' ? 'B' : 'A';
     const { list, legs } = sideOf(demo, dir);
     const nowMin = this.cityMinutes();
-    // Прогнозы показываем от ближайшей машины — и только на остановках
-    // впереди неё. Портал присылает `st_arrive` именно так: когда машина
-    // проехала остановку, времени прибытия у неё уже нет.
-    const nearest = this.sim
+
+    // Портал отдаёт `st_arrive` как время, когда борт доедет до остановки
+    // от текущего момента: у остановок одного перегона значения почти равны,
+    // и это не «интервал до следующей машины». Для остановок позади ближайшей
+    // машины портал показывает 0 (этот борт их уже проехал и до них не дойдёт).
+    const lead = this.sim
       .filter((v) => v.demo === demo && v.direction === dir)
       .reduce((best: SimVehicle | undefined, v) => (!best || v.pos < best.pos ? v : best), undefined);
-    if (!nearest) return list;
+    if (!lead) return list;
+
     return list.map((stop, index) => {
-      const ahead = distanceToStop(legs, index) - nearest.pos;
-      // Проехали или машина стоит прямо у неё — прогонза иначе врёт
-      if (ahead <= 0) return stop;
-      const minutes = Math.max(1, Math.round(ahead / CRUISE / 60));
+      const at = distanceToStop(legs, index);
+      if (at <= lead.pos) return { ...stop, eta: arrivalAt(nowMin, 0) };
+      const minutes = Math.max(0, Math.round((at - lead.pos) / CRUISE / 60));
       return { ...stop, eta: arrivalAt(nowMin, minutes) };
     });
   }
@@ -374,18 +380,9 @@ function stopsIndex(): Map<string, { id: string; name: string; routes: string[] 
  * Сколько машин показывать в демо. Раньше машины были только на восьми
  * маршрутах, и на остальных честный «нет данных» выглядел как ошибка —
  * пользователи читали его как «автобусов нет». Теперь демо покрывает весь
- * каталог: на каждом маршруте хотя бы одна машина.
+ * каталог и повторяет реальную плотность портала: около одной машины на
+ * километр линии, то есть 10–24 машины на маршрут, а не 3–5.
  */
-const DEMO_FEATURED: Record<string, number> = {
-  'bus:85': 5,
-  'bus:2': 4,
-  'bus:63': 3,
-  'trolley:4т': 4,
-  'trolley:6т': 3,
-  'tram:6тр': 4,
-  'tram:4тр': 3,
-};
-
 function buildDemos(): DemoRoute[] {
   const cat = catalog as unknown as {
     routes: {
@@ -409,9 +406,12 @@ function buildDemos(): DemoRoute[] {
     // на обратную сторону или в середину линии.
     // Число машин зависит от длины линии: на 17-километровый маршрут двух
     // машин мало, а «5 машин» на коротком выглядят гуще, чем в жизни.
+    // Реальная плотность из живого среза: в среднем ~1 машина на километр
+    // линии (медиана 11 машин на маршрут). Прежние «2–5 машин» делали демо
+    // в разы пустее реальности: на 21-м в жизни 23 машины, а было 2.
     const km = entry.legs?.[dirs[0]] ? entry.legs[dirs[0]].reduce((sum, m) => sum + m, 0) / 1000 : 0;
-    const byLength = km ? Math.round(km / 4.2) : 3; // ~4 км на машину в одну сторону
-    const count = DEMO_FEATURED[key] ?? Math.min(6, Math.max(2, byLength));
+    const byLength = km ? Math.round(km * 1.05) : 6;
+    const count = Math.min(26, Math.max(4, byLength));
     out.push({
       route: {
         id: `${entry.kind}:${entry.number}`,

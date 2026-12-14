@@ -257,17 +257,48 @@ const d21 = demo['demos'].find((d) => d.route.number === '21' && d.route.kind ==
 const stops21 = await demo.routeStops(r21, 'A');
 const withEta = stops21.filter((s) => s.eta?.minutes !== undefined);
 ok(withEta.length > 0, 'в демо есть прогнозы на остановках', `${withEta.length}/${stops21.length}`);
+// Портал присылает 0 и для остановок, у которых машина подъезжает прямо
+// сейчас, и для уже проеханных. Ноль — штатное значение, а не ошибка.
 ok(
-  withEta.every((s) => s.eta.minutes >= 1),
-  'прогноз не бывает «сейчас» на остановке, до которой ещё ехать',
+  withEta.every((s) => s.eta.minutes >= 0),
+  'прогноз не бывает отрицательным',
 );
 const mins = withEta.map((s) => s.eta.minutes);
+// Прогноз как на портале: время идёт от ближайшей машины и обнуляется там,
+// где проезжает очередная — то есть монотонность только внутри перегона,
+// а не по всему маршруту.
+// Форма как у портала: от ближайшей машины время только растёт (борт едет
+// к конечной), а на остановках позади неё стоит 0 — их борт уже проехал.
+// Пример портала для 21-го: 7 9 9 11 12 14 16 18 | 0 0 1 2 4 | 0 2 4 ...
+const firstRise = mins.findIndex((m) => m > 0);
+ok(firstRise >= 0, 'прогноз где-то растёт', `mins=${mins.slice(0, 10)}`);
+const after = mins.slice(firstRise);
+const strictlyRises = after.slice(1).every((m, i) => m >= after[i]);
+ok(strictlyRises, 'после ближайшей машины прогноз только растёт', after.slice(0, 8).join(','));
+ok(mins.some((m) => m === 0), 'на проеханных остановках стоит 0, как на портале');
 ok(
-  mins.every((m, i) => i === 0 || m >= mins[i - 1]),
-  'время прибытия растёт по ходу маршрута',
-  mins.slice(0, 8).join(','),
+  stops21.every((s) => s.eta !== undefined),
+  'прогноз есть у каждой остановки — как в ответе портала',
+  `${stops21.filter((s) => s.eta === undefined).length} без прогноза`,
 );
-ok(d21.count >= 3, 'на 21-м (10,6 км) хотя бы три машины, а не две', `count=${d21.count}`);
+
+// Плотность машин должна повторять живой портал (~1 машина на км), а не «3 на всё»
+const tables = [
+  ['21', 10.6, 10],
+  ['85', 17.5, 15],
+];
+for (const [num, km, minCars] of tables) {
+  const d = demo['demos'].find((x) => x.route.number === num && x.route.kind === 'bus');
+  ok(d.count >= minCars, `${num}-й (${km} км): машин ${d.count}, а не 3–5`, `count=${d.count}`);
+}
+const total = demo['demos'].reduce((sum, d) => sum + d.count, 0);
+ok(total > 600, 'в демо примерно столько же машин, сколько в живом срезе (~740)', `total=${total}`);
+
+// Машины одной стороны не должны сбиваться в начало линии
+const demo21 = demo['demos'].find((x) => x.route.number === '21' && x.route.kind === 'bus');
+const simsA = demo['sim'].filter((v) => v.demo === demo21 && v.direction === 'A');
+const positions = simsA.map((v) => v.pos / (demo21.legsA.reduce((a, b) => a + b, 0) || 1)).sort((a, b) => a - b);
+ok(positions[positions.length - 1] > 0.8, 'машины расходятся по всей длине линии', `крайняя на ${(positions[positions.length - 1] * 100).toFixed(0)}%`);
 
 rmSync(work, { recursive: true, force: true });
 console.log(failures ? `\nПРОВАЛЕНО проверок: ${failures}` : '\nВсе проверки парсера пройдены');
