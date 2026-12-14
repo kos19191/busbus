@@ -245,7 +245,7 @@ ok(
   JSON.stringify(staleStops.map((s) => s.eta?.minutes)),
 );
 
-console.log('\n== Настройки: демо по умолчанию и чистое избранное ==');
+console.log('\n== Настройки: живой режим по умолчанию и чистое избранное ==');
 // эмуляция localStorage: в Node его нет, а Store читает его при создании
 const mem = new Map();
 globalThis.localStorage = {
@@ -254,7 +254,11 @@ globalThis.localStorage = {
   removeItem: (k) => mem.delete(k),
 };
 let store = new Store();
-ok(store.get().mode === 'demo', 'первый запуск открывается в демо-режиме', store.get().mode);
+ok(store.get().mode === 'live', 'первый запуск открывается в живом режиме', store.get().mode);
+// интервал по умолчанию должен соответствовать режиму, иначе живой режим
+// начнёт дёргать портал каждые 5 секунд
+ok(store.get().refreshSec === 15, 'в живом режиме интервал по умолчанию 15 с', store.get().refreshSec);
+ok(store.get().showReturn === true, 'обратные автобусы видны по умолчанию', store.get().showReturn);
 ok(store.get().favorites.length === 0, 'в избранном на старте пусто', JSON.stringify(store.get().favorites));
 
 // у тех, кто уже открывал приложение, 85-й лежал в localStorage как «дефолт»
@@ -262,6 +266,30 @@ mem.set('busbus.settings.v2', JSON.stringify({ mode: 'live', favorites: ['bus:85
 store = new Store();
 ok(store.get().favorites.includes('tram:6тр'), 'личные закладки не страдают', JSON.stringify(store.get().favorites));
 ok(store.get().mode === 'live', 'выбранный пользователем живой режим не сбрасывается', store.get().mode);
+
+// смена умолчания не должна выбивать тех, кто уже выбрал демо вручную
+mem.clear();
+mem.set('busbus.settings.v2', JSON.stringify({ mode: 'demo', refreshSec: 5, showReturn: false }));
+store = new Store();
+// демо в старом сохранении неотличимо от старого умолчания: переводим на живой,
+// но интервал пользователя (не 5 с по умолчанию) не отбираем
+ok(store.get().mode === 'live', 'старое демо-умолчание переходит на живой режим', store.get().mode);
+ok(store.get().refreshSec === 15, 'ненастроенный интервал меняется на живой', String(store.get().refreshSec));
+ok(store.get().showReturn === false, 'выключенные обратные автобусы сохраняются', store.get().showReturn);
+
+// осознанный выбор демо (после переключения в настройках) не перебивается
+mem.clear();
+store = new Store();
+store.set({ mode: 'demo' });
+ok(new Store().get().mode === 'demo', 'демо, выбранное вручную, переживает перезапуск', new Store().get().mode);
+ok(JSON.parse(mem.get('busbus.settings.v2')).modeChosen === true, 'выбор режима помечается');
+
+// старое сохранение без поля showReturn не должно ломать настройки
+mem.clear();
+mem.set('busbus.settings.v2', JSON.stringify({ mode: 'live', theme: 'light' }));
+store = new Store();
+ok(store.get().showReturn === true, 'без сохранённого значения обратные включены', store.get().showReturn);
+ok(store.get().theme === 'light', 'старое сохранение не теряет тему', store.get().theme);
 
 // важно: миграция не должна «самозакрываться» на свежей установке, иначе
 // у человека с уже сохранёнными настройками 85-й так и останется в списке
@@ -354,13 +382,13 @@ ok(normalizeRefreshSec(7.6, 5) === 8, 'дробное значение окру�
 // настройка переживает перезапуск
 mem.clear();
 store = new Store();
-ok(store.get().refreshSec === 5, 'свежая установка: 5 с', String(store.get().refreshSec));
+ok(store.get().refreshSec === 15, 'свежая установка: 15 с (живой режим)', String(store.get().refreshSec));
 store.set({ refreshSec: 12 });
 ok(new Store().get().refreshSec === 12, 'выбранный интервал сохраняется между запусками', String(new Store().get().refreshSec));
 // сохранённый ранее мусор не ломает приложение
 mem.clear();
 mem.set('busbus.settings.v2', JSON.stringify({ refreshSec: 'ppp' }));
-ok(new Store().get().refreshSec === 5, 'битое сохранённое значение заменяется умолчанием', String(new Store().get().refreshSec));
+ok(new Store().get().refreshSec === 15, 'битое сохранённое значение заменяется умолчанием', String(new Store().get().refreshSec));
 
 console.log('\n== Демо: движение в метрах, а не в остановках ==');
 const demo = new DemoProvider();

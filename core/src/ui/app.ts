@@ -13,6 +13,7 @@ import {
   kindChips,
   lineView,
   noteCard,
+  plural,
   routeTile,
   stopBoardView,
   stopRow,
@@ -305,6 +306,15 @@ export class BusApp {
     }, sec * 1000);
   }
 
+  /**
+   * Машины, которые пользователь хочет видеть: при выключенной настройке
+   * «обратные автобусы» остаются только машины выбранного направления.
+   */
+  private visibleVehicles(): Vehicle[] {
+    if (this.store.get().showReturn) return this.vehicles;
+    return this.vehicles.filter((v) => v.direction === this.direction);
+  }
+
   /** Демо сейчас показывает настоящие данные источника? */
   private demoMirrors(): boolean {
     const provider = this.provider as unknown as { mirroring?: boolean };
@@ -595,23 +605,47 @@ export class BusApp {
     if (this.vehiclesStatus === 'error') {
       body.append(
         emptyState('📡', 'Нет связи с источником', this.vehiclesError ?? 'Проверьте интернет или включите демо-режим'),
-        h('div', { class: 'sheet__actions' }, h('button', { class: 'btn btn--block', type: 'button', onClick: () => void this.refresh(true) }, 'Повторить')),
+        h(
+          'div',
+          { class: 'sheet__actions' },
+          h('button', { class: 'btn btn--block', type: 'button', onClick: () => void this.refresh(true) }, 'Повторить'),
+          // Без сети живой режим показывать нечего — предлагаем демо, а не
+          // оставляем человека с пустым экраном и советом «проверьте интернет».
+          this.store.get().mode === 'live'
+            ? h('button', {
+                class: 'btn btn--block',
+                type: 'button',
+                onClick: () => void this.setMode('demo'),
+              }, 'Включить демо без сети')
+            : null,
+        ),
       );
     }
 
-    const dirVehicles = this.vehicles;
+    // Настройка «обратные автобусы»: схема, счётчик и карточка машины должны
+    // показывать один и тот же набор, поэтому фильтруем здесь, а не в lineView.
+    const dirVehicles = this.visibleVehicles();
+    const otherWayHidden = !this.store.get().showReturn && this.vehicles.length > dirVehicles.length;
     if (this.vehiclesStatus === 'ok' && !dirVehicles.length) {
       const demo = this.store.get().mode === 'demo';
       body.append(
-        noteCard(
-          '🌙',
-          demo ? 'Машины ещё не выехали' : 'Машин на маршруте сейчас нет',
-          demo
-            ? 'Симуляция ещё не поставила машину на этот маршрут — обновите ⟳.'
-            : this.staleSince
-              ? 'Штатно портал фиксирует машины с началом движения — обычно с 5–6 утра. Остановки и маршруты доступны всегда.'
-              : 'Так бывает ночью или когда маршрут не обслуживается.',
-        ),
+        otherWayHidden
+          // Машины есть, но все идут обратно, а показывать обратные выключено:
+          // нельзя писать «машин нет» — это неправда, и человек не поймёт, куда они делись.
+          ? noteCard(
+              '↩',
+              'В эту сторону машин нет',
+              `Сейчас ${this.vehicles.length} ${plural(this.vehicles.length, 'машина идёт', 'машины идут', 'машин идут')} в обратную сторону. Включите «Обратные автобусы» в настройках или переключите направление.`,
+            )
+          : noteCard(
+              '🌙',
+              demo ? 'Машины ещё не выехали' : 'Машин на маршруте сейчас нет',
+              demo
+                ? 'Симуляция ещё не поставила машину на этот маршрут — обновите ⟳.'
+                : this.staleSince
+                  ? 'Штатно портал фиксирует машины с началом движения — обычно с 5–6 утра. Остановки и маршруты доступны всегда.'
+                  : 'Так бывает ночью или когда маршрут не обслуживается.',
+            ),
       );
     } else if (this.staleSince && Date.now() - this.staleSince > 25 * 60_000) {
       // веб читает срез: если CI не обновил его вовремя, честно предупреждаем
@@ -818,6 +852,43 @@ export class BusApp {
         h('div', { class: 'settings-note' }, s.mode === 'demo' ? 'Выключите, чтобы видеть реальные автобусы.' : `Источник: ${CITY.sourceUrl}`),
       ),
     );
+    body.append(
+      h(
+        'div',
+        { class: 'card' },
+        h(
+          'div',
+          { class: 'switch-row' },
+          h(
+            'div',
+            { class: 'row__grow' },
+            h('div', { class: 'row__title' }, 'Обратные автобусы'),
+            h(
+              'div',
+              { class: 'card__hint' },
+              s.showReturn
+                ? 'На схеме видны машины обоих направлений'
+                : 'Только машины выбранного направления',
+            ),
+          ),
+          h('div', {
+            class: `switch${s.showReturn ? ' switch--on' : ''}`,
+            role: 'switch',
+            'aria-checked': s.showReturn ? 'true' : 'false',
+            tabindex: '0',
+            onClick: () => {
+              this.store.set({ showReturn: !s.showReturn });
+              this.renderSheet();
+            },
+          }),
+        ),
+        h(
+          'div',
+          { class: 'settings-note' },
+          'Выключите, если обратные машины мешают на схеме. Переключатель направления вверху работает как раньше.',
+        ),
+      ),
+    );
 
     // Автообновление: общее для демо и живого режима, значение запоминается
     const sec = this.refreshSeconds();
@@ -843,7 +914,7 @@ export class BusApp {
         h(
           'div',
           { class: 'card__hint', style: { marginTop: '4px' } },
-          'Как часто обновлять машины и прогнозы на экране маршрута. Демо по умолчанию — раз в 5 секунд.',
+          'Как часто обновлять машины и прогнозы на экране маршрута. По умолчанию: живой режим — 15 секунд, демо — 5.',
         ),
         h('div', { class: 'chip-row chip-row--wrap', style: { marginTop: '10px' } }, ...[0, 5, 10, 15, 30, 60].map(preset)),
         h(

@@ -10,6 +10,11 @@ export interface Settings {
   recent: string[];
   showDemoNotice: boolean;
   /**
+   * Показывать на схеме машины, идущие в обратную сторону.
+   * Выключено — на экране только машины выбранного направления.
+   */
+  showReturn: boolean;
+  /**
    * Как часто обновлять машины на экране маршрута, секунды.
    * 0 — не обновлять автоматически (только кнопкой).
    */
@@ -42,19 +47,20 @@ export function defaultRefreshSec(mode: DataMode): number {
 }
 
 /**
- * Демо-режим — стартовый: приложение сразу показывает маршруты, машины и
- * прогнозы, не дожидаясь сети. Живой режим включается в «Настройках» и
- * запоминается — дальше пользователь возвращается уже в него.
+ * По умолчанию — живой режим: приложение показывает настоящие машины портала.
+ * Демо (симуляция без сети) включается в «Настройках» и запоминается.
+ * Интервал по умолчанию берётся из режима: у источника он щадящий.
  */
 const DEFAULTS: Settings = {
-  mode: 'demo',
+  mode: 'live',
   theme: 'dark',
   proxyEnabled: false,
   proxyTemplate: 'https://api.allorigins.win/raw?url={url}',
   favorites: [],
   recent: [],
   showDemoNotice: true,
-  refreshSec: REFRESH_DEMO_SEC,
+  showReturn: true,
+  refreshSec: REFRESH_LIVE_SEC,
 };
 
 /**
@@ -67,6 +73,14 @@ const LEGACY_FAVORITE = 'bus:85';
 /** Флаг «уже чистили избранное» переезжает вместе с настройками. */
 const CLEANED_FLAG = 'favoritesCleaned';
 
+/**
+ * Демо было режимом по умолчанию, и при первом запуске оно записывалось в
+ * localStorage вместе с остальными настройками. У тех, кто режим не трогал,
+ * там так и осталось «demo» — смены умолчания они бы не увидели вовсе.
+ * Один раз переводим такие сохранения на живой режим. Кто выбрал демо после
+ * этого — его выбор, флаг больше не даст себя перебить.
+ */
+
 type Listener = (s: Settings) => void;
 
 export class Store {
@@ -77,6 +91,7 @@ export class Store {
     this.state = { ...DEFAULTS, ...this.read() };
     if (!this.state.proxyTemplate) this.state.proxyTemplate = DEFAULTS.proxyTemplate;
     this.state.refreshSec = normalizeRefreshSec(this.state.refreshSec, defaultRefreshSec(this.state.mode));
+    if (typeof this.state.showReturn !== 'boolean') this.state.showReturn = DEFAULTS.showReturn;
     this.migrate();
   }
 
@@ -89,7 +104,24 @@ export class Store {
    * 85-й так и оставался в избранном.
    */
   private migrate(): void {
-    const saved = this.read() as Partial<Settings> & { favoritesCleaned?: boolean };
+    const saved = this.read() as Partial<Settings> & {
+      favoritesCleaned?: boolean;
+      modeDefaultedLive?: boolean;
+      modeChosen?: boolean;
+    };
+    if (!saved.modeDefaultedLive && !saved.modeChosen) {
+      // Демо в сохранении без следа выбора — это старое умолчание: раньше оно
+      // проставлялось при первом запуске каждому. Кто переключал режим сам,
+      // помечен modeChosen и остаётся как есть. Интервал трогаем только если
+      // он тоже нетронутый (5 с — демо-умолчание); свой не отбираем.
+      if (this.state.mode === 'demo') {
+        const untouchedInterval = this.state.refreshSec === REFRESH_DEMO_SEC;
+        this.state = { ...this.state, mode: 'live' };
+        if (untouchedInterval) this.state.refreshSec = REFRESH_LIVE_SEC;
+        this.listeners.forEach((l) => l(this.state));
+      }
+      this.persist({ modeDefaultedLive: true });
+    }
     if (saved.favoritesCleaned) return;
     const favorites = this.state.favorites.filter((id) => id !== LEGACY_FAVORITE);
     const cleaned = favorites.length !== this.state.favorites.length;
@@ -113,7 +145,9 @@ export class Store {
 
   set(patch: Partial<Settings>): void {
     this.state = { ...this.state, ...patch };
-    this.persist();
+    // Явный выбор режима запоминаем: иначе миграция «демо было умолчанием»
+    // перебьёт его при следующем запуске.
+    this.persist('mode' in patch ? { modeChosen: true } : {});
     this.listeners.forEach((l) => l(this.state));
   }
 
