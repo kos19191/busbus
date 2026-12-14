@@ -28,6 +28,7 @@ writeFileSync(
 export { installAndroidBridge, isNativeHttp, setHttpImpl } from '${join(root, 'core/src/transport/http.ts').replace(/\\/g, '/')}';
 export { loadSnapshot, SnapshotProvider } from '${join(root, 'core/src/transport/snapshot.ts').replace(/\\/g, '/')}';
 export { DemoProvider } from '${join(root, 'core/src/data/demo.ts').replace(/\\/g, '/')}';
+export { createProvider } from '${join(root, 'core/src/transport/index.ts').replace(/\\/g, '/')}';
 export { Store, normalizeRefreshSec, defaultRefreshSec, REFRESH_DEMO_SEC, REFRESH_LIVE_SEC } from '${join(root, 'core/src/ui/store.ts').replace(/\\/g, '/')}';
 `,
 );
@@ -50,6 +51,7 @@ const {
   loadSnapshot,
   SnapshotProvider,
   DemoProvider,
+  createProvider,
   Store,
   normalizeRefreshSec,
   defaultRefreshSec,
@@ -279,6 +281,60 @@ mem.clear();
 mem.set('busbus.settings.v2', JSON.stringify({ theme: 'light', favorites: [] }));
 store = new Store();
 ok(store.get().theme === 'light', 'тема переживает запись служебного флага', store.get().theme);
+
+console.log('\n== Демо повторяет живой режим (онлайн) ==');
+// Источник отдаёт реальный срез: демо должно показать те же борта и позиции
+const mirrorSnap = {
+  at: Date.now(),
+  cities: {
+    krsk: {
+      city: 'krsk', at: Date.now(), source: 'test',
+      vehicles: [
+        { id: 'krsk:1', routeId: 'bus:21', routeNumber: '21', kind: 'bus', direction: 'A', stopIndex: 4, meters: 250, label: 'М 418 ТА' },
+        { id: 'krsk:2', routeId: 'bus:21', routeNumber: '21', kind: 'bus', direction: 'B', stopIndex: 7, meters: 90, label: 'С 885 ОУ' },
+      ],
+      routes: [
+        { routeId: 'bus:21', directions: { A: [{ name: 'Спортзал', eta: { stop: 'Спортзал', time: '10:00', minutes: 5 } }] } },
+      ],
+      stops: [], boards: {},
+    },
+  },
+};
+setHttpImpl(async () => ({ status: 200, text: JSON.stringify(mirrorSnap), headers: {} }));
+const route21 = { id: 'bus:21', city: 'krsk', kind: 'bus', number: '21', sourceId: '21', from: '', to: '', stopsCount: 42 };
+const liveProvider = createProvider('live');
+const demoProvider = createProvider('demo');
+const liveV = await liveProvider.vehicles(route21);
+const demoV = await demoProvider.vehicles(route21);
+ok(demoV.length === liveV.length, 'машин столько же, сколько в живом режиме', `${demoV.length} vs ${liveV.length}`);
+ok(
+  demoV.map((v) => v.label).sort().join() === liveV.map((v) => v.label).sort().join(),
+  'те же бортовые номера',
+  demoV.map((v) => v.label).join(','),
+);
+ok(
+  demoV.every((v) => {
+    const l = liveV.find((x) => x.id === v.id);
+    return l && l.stopIndex === v.stopIndex && l.meters === v.meters;
+  }),
+  'те же позиции и расстояния',
+);
+ok(demoProvider.mirroring === true, 'демо сообщает, что показывает живые данные');
+
+// Источник упал — демо не показывает пустоту, а уходит в симуляцию.
+// Кэш среза (90 с) сбрасываем: иначе «офлайн» проверял бы старое поведение.
+setHttpImpl(async () => {
+  throw new Error('offline');
+});
+new SnapshotProvider().invalidate();
+const demoOffline = createProvider('demo');
+demoOffline['lastLive'].at = 0; // как будто живых данных давно не было
+const offV = await demoOffline.vehicles(route21);
+ok(offV.length > 0, 'без сети демо отдаёт симуляцию, а не пустой экран', `машин ${offV.length}`);
+ok(demoOffline.mirroring === false, 'демо честно сообщает, что работает симуляция');
+const offStops = await demoOffline.routeStops(route21, 'A');
+ok(offStops.length > 0, 'остановки в симуляции тоже есть', `n=${offStops.length}`);
+ok(offStops.some((s) => s.eta !== undefined), 'и прогнозы считаются от симулированных машин');
 
 console.log('\n== Автообновление: интервал из настроек ==');
 ok(REFRESH_DEMO_SEC === 5, 'в демо по умолчанию 5 секунд', String(REFRESH_DEMO_SEC));

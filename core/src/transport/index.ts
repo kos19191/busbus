@@ -42,12 +42,8 @@ export const PROVIDER_LABEL: Record<DataMode, string> = {
 
 let demo: DemoProvider | null = null;
 
-/** Фабрика провайдеров: живой источник либо демо-симуляция Красноярска. */
-export function createProvider(mode: DataMode): TransitProvider {
-  if (mode === 'demo') {
-    if (!demo) demo = new DemoProvider();
-    return demo;
-  }
+/** Живой источник под текущие настройки (срез в вебе, портал в APK). */
+function createLive(): TransitProvider {
   if (!isNativeHttp() && typeof fetch === 'function') {
     // В браузере источники не отдают CORS. Если пользователь включил свой
     // прокси в настройках — читаем портал напрямую через него (так данные
@@ -58,11 +54,32 @@ export function createProvider(mode: DataMode): TransitProvider {
   return new KrskProvider();
 }
 
+/** Фабрика провайдеров: живой источник либо демо, повторяющее его данные. */
+export function createProvider(mode: DataMode): TransitProvider {
+  if (mode === 'demo') {
+    if (!demo) demo = new DemoProvider();
+    // Демо показывает то же, что живой режим, пока источник отвечает;
+    // без сети откатывается в симуляцию. Поэтому источник нужен и здесь.
+    demo.attachMirror(createLive());
+    return demo;
+  }
+  return createLive();
+}
+
 /** Прямой живой источник (без снапшота) — для фонового собирателя данных в CI. */
 export function createLiveProvider(): TransitProvider {
   return new KrskProvider();
 }
 
+/**
+ * «Перезапустить демо»: принудительно включить симуляцию, даже если сеть есть.
+ * Вернуть живые данные — `resumeDemo()` (кнопка рядом).
+ */
 export function resetDemo(): void {
-  demo?.reset();
+  demo?.useSimulation();
+}
+
+/** Вернуть демо к настоящим данным источника (после симуляции). */
+export function resumeDemo(): void {
+  demo?.attachMirror(createLive());
 }

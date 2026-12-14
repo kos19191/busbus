@@ -1,5 +1,5 @@
 import type { TransitProvider } from '../transport/provider';
-import { createProvider, resetDemo } from '../transport';
+import { createProvider, resetDemo, resumeDemo } from '../transport';
 import { setProxy } from '../transport/http';
 import type { DataMode, Route, RouteStop, Stop, StopBoard, TransportKind, Vehicle } from '../transport/types';
 import { CITY, KIND_COLOR, KIND_LABEL } from '../transport/types';
@@ -305,6 +305,23 @@ export class BusApp {
     }, sec * 1000);
   }
 
+  /** Демо сейчас показывает настоящие данные источника? */
+  private demoMirrors(): boolean {
+    const provider = this.provider as unknown as { mirroring?: boolean };
+    return !!provider.mirroring;
+  }
+
+  /**
+   * Подпись под баннером демо-режима. Демо повторяет живой источник, пока он
+   * отвечает, и переходит на симуляцию без сети — так и пишем, без «магии».
+   */
+  private demoSourceHint(): string {
+    if (this.demoMirrors()) {
+      return 'Показаны настоящие данные источника — те же, что в живом режиме. Без сети включается симуляция.';
+    }
+    return 'Данные источника недоступны, поэтому машины двигаются по симуляции. Живой режим — в «Настройках».';
+  }
+
   /** Текущий интервал автообновления в секундах (0 — выключено). */
   refreshSeconds(): number {
     const s = this.store.get();
@@ -526,7 +543,11 @@ export class BusApp {
             'div',
             { class: 'row__grow' },
             h('div', { class: 'row__title' }, 'Демо-режим'),
-            h('div', { class: 'card__hint' }, 'Машины двигаются по симуляции. Живые данные — в «Настройках».'),
+            h(
+              'div',
+              { class: 'card__hint' },
+              this.demoSourceHint(),
+            ),
           ),
           h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Скрыть', onClick: () => {
             this.store.set({ showDemoNotice: false });
@@ -741,7 +762,7 @@ export class BusApp {
           this.board = null;
           void this.selectRoute(route);
         }
-      }, this.store.get().mode === 'demo'
+      }, this.store.get().mode === 'demo' && !this.demoMirrors()
         ? 'На этой остановке пока нет машин в симуляции — ниже маршруты, которые через неё ходят.'
         : 'Прогнозы появляются с первыми машинами — обычно к 5–6 утра. Ниже — маршруты через остановку.'));
     }
@@ -929,7 +950,28 @@ export class BusApp {
           { style: { display: 'flex', gap: '8px', marginTop: '12px', flexWrap: 'wrap' } },
           h('button', { class: 'btn btn--sm', type: 'button', onClick: () => void this.showSources() }, 'Источники данных'),
           s.mode === 'demo'
-            ? h('button', { class: 'btn btn--sm', type: 'button', onClick: () => { resetDemo(); this.toast('Демо перезапущено'); } }, 'Перезапустить демо')
+            ? h('button', {
+                class: 'btn btn--sm',
+                type: 'button',
+                onClick: () => {
+                  resetDemo();
+                  this.toast('Показана симуляция движения');
+                  void this.refresh(true);
+                  this.renderSheet();
+                },
+              }, 'Показать симуляцию')
+            : null,
+          s.mode === 'demo' && !this.demoMirrors()
+            ? h('button', {
+                class: 'btn btn--sm',
+                type: 'button',
+                onClick: () => {
+                  resumeDemo();
+                  this.toast('Снова настоящие данные источника');
+                  void this.refresh(true);
+                  this.renderSheet();
+                },
+              }, 'Вернуть живые данные')
             : null,
         ),
       ),

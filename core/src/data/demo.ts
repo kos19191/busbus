@@ -5,12 +5,17 @@ import type { Arrival, Route, RouteStop, Stop, StopBoard, StopBoardEntry, Transp
 import { krkKindOf } from '../transport/krsk';
 
 /**
- * Демо-режим: симуляция машин и прогнозов на настоящих маршрутах Красноярска.
+ * Демо-режим: те же данные, что в живом режиме, но без риска остаться
+ * с пустым экраном.
  *
- * Работает офлайн и повторяет форму живых данных: у машины есть направление,
- * номер остановки, к которой она подъезжает, и «менее N метров» — ровно то,
- * что показывает официальный портал. Список остановок берётся из каталога,
- * поэтому в демо и в онлайне одинаковые экраны.
+ * Если сеть есть, демо спрашивает настоящий источник (в вебе — срез портала,
+ * в APK — сам портал через мост) и показывает ровно то же, что живой режим:
+ * те же борта, позиции и прогнозы. Если источник недоступен, демо молча
+ * переключается на симуляцию на настоящих маршрутах Красноярска — тогда у
+ * машин есть направление, номер остановки и «менее N метров», как на портале.
+ *
+ * Симуляция включается и принудительно (кнопка «Перезапустить демо»), чтобы
+ * можно было посмотреть движение без сети.
  */
 
 interface DemoRoute {
@@ -52,6 +57,9 @@ const MODELS: Record<TransportKind, string[]> = {
 };
 
 const STOP_DWELL_MS = 5000;
+
+/** Сколько держим последние живые данные, если источник перестал отвечать. */
+const STALE_MIRROR_MS = 2 * 60_000;
 
 /** Средняя скорость по перегону, м/с: ~30–35 км/ч с разгонами и светофорами */
 const CRUISE = 8.5;
@@ -135,10 +143,51 @@ export class DemoProvider implements TransitProvider {
   private demos: DemoRoute[];
   private sim: SimVehicle[] = [];
   private lastTick = Date.now();
+  /**
+   * Живой источник, данные которого демо повторяет. Ставится фабрикой
+   * провайдеров; если его нет (или он падает), работает симуляция.
+   */
+  private mirror: TransitProvider | null = null;
+  /** Последняя удачная выборка живого источника — на случай обрыва сети. */
+  private lastLive: { vehicles: Map<string, Vehicle[]>; stops: Map<string, RouteStop[]>; at: number } = {
+    vehicles: new Map(),
+    stops: new Map(),
+    at: 0,
+  };
+  /** true — показывать симуляцию, даже когда сеть есть. */
+  private forceSim = false;
 
   constructor() {
     this.demos = buildDemos();
     this.reset();
+  }
+
+  /**
+   * Живой источник, который демо повторяет, пока он отвечает.
+   *
+   * Повторное крепление возвращает демо к настоящим данным: так «Перезапустить
+   * демо» не выключает их навсегда — при смене режима или открытии приложения
+   * зеркало включается снова.
+   */
+  attachMirror(provider: TransitProvider): void {
+    this.mirror = provider;
+    this.forceSim = false;
+  }
+
+  /** Принудительно включить симуляцию (кнопка «Перезапустить демо»). */
+  useSimulation(): void {
+    this.forceSim = true;
+    this.lastLive = { vehicles: new Map(), stops: new Map(), at: 0 };
+    this.reset();
+  }
+
+  /**
+   * Показываем ли сейчас настоящие данные источника. Считаем по свежести
+   * последней удачной выборки: если источник перестал отвечать и мы ушли
+   * в симуляцию, честно возвращаем false, иначе UI врёт про источник.
+   */
+  get mirroring(): boolean {
+    return !!this.mirror && !this.forceSim && Date.now() - this.lastLive.at < STALE_MIRROR_MS;
   }
 
   reset(): void {
@@ -205,6 +254,19 @@ export class DemoProvider implements TransitProvider {
     }
   }
 
+  /**
+   * Запрос к живому источнику с «мягким» провалом: исключение наружу не
+   * пробрасываем, иначе демо-режим покажет ошибку вместо данных.
+   */
+  private async fromMirror<T>(call: () => Promise<T>): Promise<T | null> {
+    if (!this.mirror || this.forceSim) return null;
+    try {
+      return await call();
+    } catch {
+      return null;
+    }
+  }
+
   private cityMinutes(): number {
     const now = new Date();
     return now.getHours() * 60 + now.getMinutes();
@@ -215,6 +277,19 @@ export class DemoProvider implements TransitProvider {
   }
 
   async routeStops(route: Route, direction = 'A'): Promise<RouteStop[]> {
+    // Живые остановки — главный источник, пока он отвечает. Важно: пустой
+    // ответ без прогнозов может быть и каталогом-заглушкой источника (так
+    // делает срез без сети), поэтому «живость» определяем по машинам.
+    const live = await this.fromMirror(() => this.mirror!.routeStops(route, direction));
+    const trusted = live && live.length && this.lastLive.at > 0;
+    if (trusted) {
+      this.lastLive.stops.set(`${route.id}:${direction}`, live);
+      return live;
+    }
+    // Сеть пропала, но данные недавно были — отдаём их, а не симуляцию
+    const cached = this.lastLive.stops.get(`${route.id}:${direction}`);
+    if (cached?.length && Date.now() - this.lastLive.at < STALE_MIRROR_MS) return cached;
+
     const demo = this.demoOf(route);
     if (!demo) return [];
     const dir: 'A' | 'B' = direction === 'B' ? 'B' : 'A';
@@ -239,6 +314,18 @@ export class DemoProvider implements TransitProvider {
   }
 
   async vehicles(route: Route): Promise<Vehicle[]> {
+    // Демо повторяет живой режим: те же борта и позиции, что отдаёт источник
+    const live = await this.fromMirror(() => this.mirror!.vehicles(route));
+    if (live) {
+      this.lastLive.vehicles.set(route.id, live);
+      this.lastLive.at = Date.now();
+      return live;
+    }
+    // Источник не ответил: живых данных нет, ближайшие остановки — из симуляции
+    const cached = this.lastLive.vehicles.get(route.id);
+    if (cached && Date.now() - this.lastLive.at < STALE_MIRROR_MS) return cached;
+
+    // Источника нет — работает симуляция
     this.tick();
     const demo = this.demoOf(route);
     if (!demo) return [];
