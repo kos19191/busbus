@@ -22,8 +22,11 @@ const BBOX = '55.90,92.55,56.15,93.20';
 const MIRRORS = [
   'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
   'https://overpass.private.coffee/api/interpreter',
+  'https://overpass.osm.ch/api/interpreter',
   'https://overpass-api.de/api/interpreter',
 ];
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const UA = 'BusBus/1.4 (stop coordinates)';
 
@@ -89,7 +92,12 @@ async function fetchOverpass() {
     `node["amenity"="bus_station"](${BBOX});` +
     ');out tags center;';
   let lastError = 'нет ответа';
-  for (const url of MIRRORS) {
+  // Зеркала периодически отвечают 502/таймаутом — пробуем каждое дважды
+  // с паузой, иначе каталог координат молча не обновляется.
+  const attempts = MIRRORS.flatMap((url) => [url, url]);
+  for (let index = 0; index < attempts.length; index++) {
+    const url = attempts[index];
+    if (index > 0) await sleep(index % 2 === 0 ? 8000 : 3000);
     try {
       console.log('Overpass:', url);
       const res = await fetch(url, {
