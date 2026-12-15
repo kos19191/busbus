@@ -11,7 +11,7 @@
  */
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { createRequire } from 'node:module';
 import { JSDOM } from 'jsdom';
@@ -149,17 +149,46 @@ await wait();
 ok(text().includes('Виджет на рабочем столе'), 'экран виджета открылся');
 $$('.plan-field__value')[0].click();
 await wait();
-typeSearch('Сопка');
-const rowWidget = await waitFor(() => firstRow());
+typeSearch('Дрожжевой завод');
+const rowWidget = await waitFor(() => firstRow() && firstRow().textContent.includes('Дрожжевой завод') ? firstRow() : null);
 rowWidget.click();
 await wait();
 ok(text().includes('Направление') || text().includes('Маршрут'), 'после выбора остановки появились направление и маршрут');
+// Кнопка добавления видна ещё до выбора маршрута — иначе настройку легко
+// не закончить, и виджет остаётся с надписью «Настройте виджет».
+const saveBtnEarly = $$('.btn').find((b) => b.textContent.includes('Выберите остановку и маршрут'));
+ok(!!saveBtnEarly, 'кнопка добавления видна сразу и объясняет, чего не хватает');
 const routeChips = $$('.chip-row .chip').filter((c) => !c.textContent.startsWith('к «'));
 ok(routeChips.length > 0, 'маршруты остановки показаны чипами', String(routeChips.length));
 routeChips[0].click();
 await wait();
 const activeChip = $$('.chip-row .chip').find((c) => c.classList.contains('chip--active') && !c.textContent.startsWith('к «'));
 ok(!!activeChip, 'маршрут выбирается чипом', activeChip?.textContent);
+
+// Мост нативной части подменяем: проверяем, что настройка реально уходит в APK.
+let widgetConfig = null;
+let pinned = 0;
+window.BusBusWidget = {
+  configure: (json) => {
+    widgetConfig = JSON.parse(json);
+    return 'ok';
+  },
+  pin: () => {
+    pinned++;
+    return true;
+  },
+  current: () => '',
+};
+const saveBtn = $$('.btn').find((b) => b.textContent.includes('Добавить виджет'));
+ok(!!saveBtn, 'после выбора маршрута кнопка готова к нажатию');
+saveBtn.click();
+await wait();
+ok(!!widgetConfig, 'настройка ушла в нативную часть');
+ok(widgetConfig && widgetConfig.stop === 'Дрожжевой завод', 'в настройке правильная остановка', widgetConfig?.stop);
+ok(widgetConfig && !!widgetConfig.routeNumber && !!widgetConfig.query, 'в настройке есть маршрут и запрос к порталу',
+  widgetConfig ? `${widgetConfig.routeNumber}/${widgetConfig.query}` : '');
+ok(pinned === 1, 'приложение просит добавить виджет на стол', String(pinned));
+ok(text().includes('Сохранено:'), 'на экране видно, что настройка сохранена');
 ok(text().includes('Виджет доступен в приложении для Android'), 'в вебе честно сказано, что виджет — в APK');
 
 console.log('\n== Остановки: свой поиск ==');
@@ -173,6 +202,11 @@ ok(!!star, 'у остановок есть звёздочка в избранн�
 star.click();
 await wait();
 ok(app.store.get().starredStops.length === 1, 'звёздочка добавляет остановку в избранное', String(app.store.get().starredStops.length));
+
+// Строки — это <button>, а браузер центрирует текст в кнопке: без явного
+// text-align названия остановок вставали по центру (жалоба «текст пляшет»).
+const css = readFileSync(join(root, 'core/src/ui/theme.css'), 'utf8');
+ok(/\.row\s*\{[^}]*text-align:\s*left/s.test(css), 'строки прижаты влево, а не по центру');
 
 ok(errors.length === 0, 'ошибок в консоли нет', errors.join('; '));
 

@@ -94,6 +94,19 @@ export class BusApp {
 
   mount(root: HTMLElement): void {
     this.applyTheme();
+    // Что было сохранено в виджет в прошлый раз — показываем сразу, не дожидаясь
+    // ответа нативной части.
+    try {
+      const raw = localStorage.getItem('busbus.widget');
+      if (raw) {
+        const c = JSON.parse(raw) as { routeNumber?: string; stop?: string; dirLabel?: string };
+        if (c.routeNumber && c.stop) {
+          this.widgetSaved = `${c.routeNumber} · ${c.stop}${c.dirLabel ? ` · к «${c.dirLabel}»` : ''}`;
+        }
+      }
+    } catch {
+      /* нет доступа к localStorage — не критично */
+    }
     this.registerUpdateBridge();
     this.installHistory();
     root.innerHTML = '';
@@ -142,6 +155,20 @@ export class BusApp {
     };
     bridge.busbusCanGoBack = () => this.canGoBack();
     bridge.busbusGoBack = () => this.goBack();
+    // Навигация из нативной части: тап по ненастроенному виджету открывает
+    // ровно экран его настройки, а не главный экран приложения.
+    (window as unknown as { busbusOpenScreen?: (screen: string) => void }).busbusOpenScreen = (screen: string) => {
+      if (screen === 'widget') {
+        this.tab = 'settings';
+        this.view = 'widget';
+        this.board = null;
+        this.picker = null;
+        this.renderTabbar();
+        this.renderTopbar();
+        this.renderSheet();
+        this.pushScreen();
+      }
+    };
   }
 
   /** Есть ли внутренний экран, на который вернёт «Назад». */
@@ -1104,7 +1131,13 @@ export class BusApp {
     if (this.picker) return this.renderPickerPanel();
     const cfg = this.widgetCfg;
     const sides = cfg.stop ? krkStopSides(cfg.stop) : [];
-    const routesHere = this.widgetRoutes();
+    let routesHere = this.widgetRoutes();
+    // Если на остановке всего один маршрут — выбираем его сами: иначе человек
+    // выбирает остановку, не видит кнопки и уходит, а виджет остаётся пустым.
+    if (cfg.stop && !cfg.routeId && routesHere.length === 1) {
+      this.widgetCfg = { ...cfg, routeId: routesHere[0].id };
+      routesHere = this.widgetRoutes();
+    }
     const saved = this.savedWidget();
     const body = h('div', { class: 'sheet__body' });
     const android = this.opts.platform === 'android';
@@ -1184,7 +1217,7 @@ export class BusApp {
       }
     }
 
-    if (cfg.routeId) {
+    {
       const route = this.routes.find((r) => r.id === cfg.routeId);
       const side = sides.find((x) => x.regnum === cfg.regnum);
       if (route) {
@@ -1196,28 +1229,43 @@ export class BusApp {
           ),
         );
       }
-      if (android) {
-        card.append(
-          h(
-            'button',
-            {
-              class: 'btn btn--block',
-              type: 'button',
-              style: { marginTop: '12px' },
-              onClick: () => this.saveWidget(),
+      // Кнопка видна всегда: пока маршрут не выбран, она объясняет, чего не
+      // хватает. Раньше она появлялась только после выбора маршрута, и настройку
+      // легко было не закончить — виджет потом показывал «Настройте виджет».
+      const ready = !!cfg.stop && !!cfg.routeId;
+      card.append(
+        h(
+          'button',
+          {
+            class: `btn btn--block${ready ? '' : ' btn--disabled'}`,
+            type: 'button',
+            'aria-disabled': ready ? 'false' : 'true',
+            style: { marginTop: '12px' },
+            onClick: () => {
+              if (!ready) {
+                this.toast(!cfg.stop ? 'Сначала выберите остановку' : 'Теперь выберите маршрут');
+                return;
+              }
+              this.saveWidget();
             },
-            'Добавить виджет на рабочий стол',
-          ),
-        );
-      }
+          },
+          ready ? 'Добавить виджет на рабочий стол' : 'Выберите остановку и маршрут',
+        ),
+      );
     }
 
-    if (saved) {
+    const current = this.widgetSaved ?? saved;
+    if (current) {
+      card.append(
+        h('div', { class: 'settings-note', style: { marginTop: '10px' } }, `Сохранено: ${current}`),
+      );
       card.append(
         h(
           'div',
-          { class: 'settings-note' },
-          `Сейчас виджет: ${saved}`,
+          { class: 'card__hint', style: { marginTop: '4px' } },
+          android
+            ? 'Если виджета нет на столе: долгое нажатие на свободном месте → «Виджеты» → BusBus. Кнопка выше добавит его сразу.'
+            : 'Настройка запомнится, когда откроете приложение для Android.',
         ),
       );
     }
@@ -1243,6 +1291,9 @@ export class BusApp {
       body,
     ];
   }
+
+  /** Последняя сохранённая настройка — показываем её прямо на экране. */
+  private widgetSaved: string | null = null;
 
   /** Что уже настроено в виджете — по данным нативной части (если она есть). */
   private savedWidget(): string | null {
@@ -1279,14 +1330,26 @@ export class BusApp {
       title: `${KIND_LABEL[route.kind]} ${route.number} · ${cfg.stop}`,
     };
     const bridge = (window as unknown as { BusBusWidget?: { configure?: (json: string) => string; pin?: () => boolean } }).BusBusWidget;
+    if (!bridge?.configure) {
+      // Старый APK без моста: нельзя делать вид, что настройка сохранена.
+      this.toast('Этот APK не умеет виджет — обновите приложение');
+      return;
+    }
+    const label = `${route.number} · ${cfg.stop}${side?.label ? ` · к «${side.label}»` : ''}`;
     try {
-      const res = bridge?.configure?.(JSON.stringify(payload));
+      const res = bridge.configure(JSON.stringify(payload));
       if (res && res !== 'ok') {
         this.toast(res);
         return;
       }
-      const pinned = bridge?.pin?.();
-      this.toast(pinned ? 'Виджет добавлен на рабочий стол' : 'Виджет настроен: добавьте его на стол из списка виджетов');
+      this.widgetSaved = label;
+      try {
+        localStorage.setItem('busbus.widget', JSON.stringify(payload));
+      } catch {
+        /* приватный режим — не критично */
+      }
+      const pinned = bridge.pin?.();
+      this.toast(pinned ? 'Виджет добавлен на рабочий стол' : 'Настройка сохранена');
     } catch (e) {
       this.toast(`Виджет: ${(e as Error).message}`);
     }

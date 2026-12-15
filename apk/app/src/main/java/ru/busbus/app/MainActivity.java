@@ -63,6 +63,11 @@ public class MainActivity extends AppCompatActivity {
     private WebView webView;
     private String pendingGeoOrigin;
     private GeolocationPermissions.Callback pendingGeoCallback;
+    /**
+     * Экран, который надо открыть в веб-ядре (пришёл из виджета). Пока страница
+     * не загрузилась, держим его здесь и отдаём после onPageFinished.
+     */
+    private String pendingScreen;
 
     @SuppressLint("SetJavaScriptEnabled")
     @Override
@@ -71,6 +76,7 @@ public class MainActivity extends AppCompatActivity {
         WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
         applySystemBars();
 
+        readScreenIntent(getIntent());
         webView = new WebView(this);
         webView.setLayoutParams(new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
@@ -111,6 +117,12 @@ public class MainActivity extends AppCompatActivity {
                     return assetLoader.shouldInterceptRequest(request.getUrl());
                 }
                 return super.shouldInterceptRequest(view, request);
+            }
+
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                super.onPageFinished(view, url);
+                deliverPendingScreen();
             }
 
             @Override
@@ -310,6 +322,38 @@ public class MainActivity extends AppCompatActivity {
             });
             return true;
         }
+    }
+
+    /** Тап по виджету без настройки открывает экран настройки виджета. */
+    private void readScreenIntent(Intent intent) {
+        if (intent == null) return;
+        String screen = intent.getStringExtra("busbus_screen");
+        if (screen != null && !screen.isEmpty()) pendingScreen = screen;
+    }
+
+    private void deliverPendingScreen() {
+        if (pendingScreen == null || webView == null) return;
+        final String screen = pendingScreen;
+        pendingScreen = null;
+        try {
+            webView.post(new Runnable() {
+                @Override
+                public void run() {
+                    webView.evaluateJavascript(
+                            "window.busbusOpenScreen&&window.busbusOpenScreen('" + screen + "')", null);
+                }
+            });
+        } catch (Exception ignored) {
+            // страница могла ещё не успеть поднять мост — не критично
+        }
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        readScreenIntent(intent);
+        deliverPendingScreen();
     }
 
     /**

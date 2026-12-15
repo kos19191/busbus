@@ -434,6 +434,7 @@ a {
 .route-tile {
   position: relative;
   display: flex;
+  text-align: left;
   flex-direction: column;
   align-items: flex-start;
   gap: calc(4px * var(--tile-scale, 1));
@@ -494,6 +495,15 @@ a {
   gap: 12px;
   padding: 12px 6px;
   border-bottom: 1px solid var(--line);
+  /* Строки — это <button>, а браузер по умолчанию центрирует текст в кнопке.
+     Из-за этого короткие названия остановок вставали по центру, а длинные
+     прижимались влево: левый край «плясал». Прижимаем текст влево. */
+  width: 100%;
+  text-align: left;
+}
+
+.row__grow {
+  text-align: left;
 }
 
 .row:last-child {
@@ -1423,6 +1433,7 @@ a {
   font: inherit;
   font-weight: 650;
   text-align: left;
+  width: 100%;
 }
 
 .plan-field__value--empty {
@@ -1507,6 +1518,7 @@ a {
   align-items: center;
   gap: 10px;
   width: 100%;
+  text-align: left;
   padding: 10px;
   border-radius: 12px;
   border: 1px solid var(--line);
@@ -1557,4 +1569,11 @@ a {
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
+}
+
+/* Кнопка, которая ещё не готова: видна и объясняет, чего не хватает,
+   но не выглядит нажимаемой «в пустоту». */
+.btn--disabled {
+  opacity: 0.55;
+  cursor: default;
 }

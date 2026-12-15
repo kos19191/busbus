@@ -301,6 +301,11 @@ public class BusbusWidgetProvider extends AppWidgetProvider {
 
         Intent open = new Intent(context, MainActivity.class);
         open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        // Ненастроенный виджет ведёт прямо на экран настройки: иначе человек
+        // видит подсказку «Настройки → Виджет» и ищет её по всему приложению.
+        if (sp.getString("stop", "").isEmpty() || sp.getString("query", "").isEmpty()) {
+            open.putExtra("busbus_screen", "widget");
+        }
         PendingIntent openPi = PendingIntent.getActivity(
                 context, 1, open, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         views.setOnClickPendingIntent(R.id.widget_root, openPi);
