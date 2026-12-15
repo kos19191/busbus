@@ -148,6 +148,15 @@ function resolvePalette(theme: WidgetThemeId, appTheme: string): WidgetPalette {
   return WIDGET_THEMES[1].palette;
 }
 
+/** Плашка, которая уже лежит на рабочем столе. */
+type WidgetPlaced = {
+  id: number;
+  size: string;
+  stop: string;
+  routeNumber: string;
+  dirLabel: string;
+};
+
 export class BusApp {
   readonly store = new Store();
   private provider!: TransitProvider;
@@ -220,6 +229,14 @@ export class BusApp {
     }
     return 'normal';
   })();
+
+  /**
+   * Какую плашку настраиваем: 0 — новую, иначе id виджета на рабочем столе.
+   *
+   * Плашек может быть несколько, и у каждой своя остановка — так можно
+   * следить сразу за двумя.
+   */
+  private widgetTarget = 0;
 
   private refs: { root: HTMLElement; topbar: HTMLElement; sheet: HTMLElement; tabbar: HTMLElement } | null = null;
   /** Какой экран сейчас нарисован в листе — чтобы отличить обновление от перехода. */
@@ -1707,8 +1724,8 @@ export class BusApp {
     // Размер плашки: три варианта, чтобы виджет не занимал пол-экрана.
     const sizes: { id: 'compact' | 'normal' | 'full'; label: string; hint: string }[] = [
       { id: 'compact', label: 'компактный', hint: '1–2 клетки: маршрут, время, где машина' },
-      { id: 'normal', label: 'обычный', hint: '2 клетки: плюс две остановки и погода' },
-      { id: 'full', label: 'подробный', hint: '3 клетки: шкала из четырёх остановок' },
+      { id: 'normal', label: 'обычный', hint: '2 клетки: ваша остановка в середине шкалы, сверху и снизу — соседние' },
+      { id: 'full', label: 'подробный', hint: '3 клетки: шкала из пяти остановок вокруг вашей' },
     ];
     const sizeRow = h(
       'div',
@@ -1734,6 +1751,56 @@ export class BusApp {
         ),
       ),
     );
+    // Плашки на столе: у каждой может быть своя остановка. Выбранная плашка
+    // получает настройку, «новая» — добавляет ещё одну на рабочий стол.
+    const placed = this.placedWidgets();
+    if (this.widgetTarget && !placed.some((w) => w.id === this.widgetTarget)) this.widgetTarget = 0;
+    const target = placed.find((w) => w.id === this.widgetTarget);
+    if (android || placed.length) {
+      const plateRow = h(
+        'div',
+        { class: 'chip-row chip-row--wrap', style: { marginTop: '8px' } },
+        ...placed.map((w, i) =>
+          h(
+            'button',
+            {
+              class: `chip${this.widgetTarget === w.id ? ' chip--active' : ''}`,
+              type: 'button',
+              title: w.stop ? `${w.routeNumber || ''} ${w.stop}`.trim() : 'остановка не выбрана',
+              onClick: () => {
+                this.widgetTarget = w.id;
+                this.renderSheet();
+              },
+            },
+            `плашка ${i + 1}${w.stop ? ` · ${w.stop}` : ''}`,
+          ),
+        ),
+        h(
+          'button',
+          {
+            class: `chip${this.widgetTarget === 0 ? ' chip--active' : ''}`,
+            type: 'button',
+            onClick: () => {
+              this.widgetTarget = 0;
+              this.renderSheet();
+            },
+          },
+          placed.length ? '＋ ещё плашка' : '＋ новая плашка',
+        ),
+      );
+      finalCard.append(
+        h('div', { class: 'card__hint', style: { marginTop: '12px' } }, 'Плашки на рабочем столе'),
+        plateRow,
+        h(
+          'div',
+          { class: 'card__hint', style: { marginTop: '6px' } },
+          target
+            ? `Плашка ${placed.indexOf(target) + 1} получит эту остановку — остальные не изменятся. У каждой плашки своя: можно смотреть две сразу.`
+            : 'У каждой плашки может быть своя остановка — добавьте вторую и настройте её отдельно.',
+        ),
+      );
+    }
+
     finalCard.append(
       h('div', { class: 'card__hint', style: { marginTop: '12px' } }, 'Размер плашки на рабочем столе'),
       sizeRow,
@@ -1757,7 +1824,9 @@ export class BusApp {
           },
         },
         ready
-          ? `Добавить виджет · ${sizes.find((x) => x.id === this.widgetSize)?.label ?? 'обычный'}`
+          ? target
+            ? `Сохранить в плашку ${placed.indexOf(target) + 1}`
+            : `Добавить виджет · ${sizes.find((x) => x.id === this.widgetSize)?.label ?? 'обычный'}`
           : 'Выберите маршрут, направление и остановку',
       ),
     );
@@ -1804,6 +1873,28 @@ export class BusApp {
 
   /** Последняя сохранённая настройка — показываем её прямо на экране. */
   private widgetSaved: string | null = null;
+
+  /** Плашки, которые уже лежат на столе: id, размер и их остановки. */
+  private placedWidgets(): WidgetPlaced[] {
+    const bridge = (window as unknown as { BusBusWidget?: { widgets?: () => string } }).BusBusWidget;
+    try {
+      const raw = bridge?.widgets?.();
+      const list = raw
+        ? (JSON.parse(raw) as { id?: number; size?: string; stop?: string; routeNumber?: string; dirLabel?: string }[])
+        : [];
+      return list
+        .filter((w) => typeof w.id === 'number' && (w.id as number) > 0)
+        .map((w) => ({
+          id: w.id as number,
+          size: w.size ?? 'normal',
+          stop: w.stop ?? '',
+          routeNumber: w.routeNumber ?? '',
+          dirLabel: w.dirLabel ?? '',
+        }));
+    } catch {
+      return [];
+    }
+  }
 
   /** Что уже настроено в виджете — по данным нативной части (если она есть). */
   private savedWidget(): string | null {
@@ -1862,6 +1953,9 @@ export class BusApp {
     const dirStops = entry?.stops[cfg.direction] ?? [];
     const terminus = entry?.directions?.[cfg.direction]?.last || dirStops[dirStops.length - 1]?.name || '';
     const payload = {
+      // id > 0 — настройка конкретной плашки на столе, иначе общая (её
+      // подхватит та плашка, которую добавят следующей).
+      ...(this.widgetTarget > 0 ? { id: this.widgetTarget } : {}),
       stop: cfg.stop,
       regnum: cfg.regnum,
       routeId: route.id,
@@ -1894,8 +1988,13 @@ export class BusApp {
       } catch {
         /* приватный режим — не критично */
       }
-      const pinned = bridge.pin?.(this.widgetSize);
-      this.toast(pinned ? 'Виджет добавлен на рабочий стол' : 'Настройка сохранена');
+      if (this.widgetTarget > 0) {
+        // Плашка уже на столе — добавлять вторую не нужно, только переписать её.
+        this.toast('Плашка обновлена');
+      } else {
+        const pinned = bridge.pin?.(this.widgetSize);
+        this.toast(pinned ? 'Виджет добавлен на рабочий стол' : 'Настройка сохранена');
+      }
     } catch (e) {
       this.toast(`Виджет: ${(e as Error).message}`);
     }

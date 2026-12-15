@@ -327,6 +327,17 @@ public class MainActivity extends AppCompatActivity {
         }
 
         /**
+         * Плашки, которые уже лежат на рабочем столе.
+         *
+         * Нужны, чтобы дать каждой свою остановку: приложение показывает их
+         * списком, и настройка с «id» уходит только выбранной плашке.
+         */
+        @android.webkit.JavascriptInterface
+        public String widgets() {
+            return BusbusWidgetProvider.widgetsList(MainActivity.this);
+        }
+
+        /**
          * Попросить систему добавить виджет на рабочий стол (Android 8+).
          *
          * size: compact | normal | full — какую из трёх плашек добавить:

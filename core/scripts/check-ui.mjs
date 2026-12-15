@@ -373,6 +373,53 @@ const manifest = readFileSync(join(root, 'apk/app/src/main/AndroidManifest.xml')
 ok((manifest.match(/android.appwidget.action.APPWIDGET_UPDATE/g) ?? []).length === 3,
   'в списке виджетов три плашки', String((manifest.match(/APPWIDGET_UPDATE/g) ?? []).length));
 
+// Шкала вокруг выбранной остановки: она в середине, сверху — куда едет
+// ближайшая машина, снизу — где уже ушедшая, и кнопка обновления крупнее.
+ok(/rail\.set\(center,/.test(widgetJava), 'выбранная остановка стоит в середине шкалы');
+ok(widgetJava.includes('"bus+mine"') && widgetJava.includes('"passed"'),
+  'на шкале видно и подъезжающую машину, и ту, что уже прошла остановку');
+ok(widgetJava.includes('RAIL_SLOTS'), 'шкала строится из пяти ячеек вокруг середины');
+const layoutDir = join(root, 'apk/app/src/main/res/layout');
+const rowsIn = (f) => (readFileSync(join(layoutDir, f), 'utf8').match(/WidgetStopRow/g) ?? []).length;
+ok(rowsIn('widget_busbus.xml') === 3 && rowsIn('widget_busbus_full.xml') === 5,
+  'в обычной плашке три строки шкалы, в подробной — пять',
+  `${rowsIn('widget_busbus.xml')}/${rowsIn('widget_busbus_full.xml')}`);
+const refreshSizes = ['widget_busbus.xml', 'widget_busbus_compact.xml', 'widget_busbus_full.xml'].map((f) => {
+  const raw = readFileSync(join(layoutDir, f), 'utf8');
+  const block = raw.slice(raw.indexOf('@+id/widget_refresh'));
+  return Number((block.match(/android:layout_width="(\d+)dp"/) ?? [])[1] ?? 0);
+});
+ok(refreshSizes.every((n) => n >= 32), 'кнопка обновления на виджете стала заметно крупнее', refreshSizes.join('/'));
+
+// Несколько плашек: у каждой своя остановка, настройка уходит в выбранную.
+ok(widgetJava.includes('widgetsList') && widgetJava.includes('Config.read'),
+  'каждая плашка на столе хранит свою остановку');
+window.BusBusWidget.widgets = () =>
+  JSON.stringify([
+    { id: 11, size: 'normal', stop: 'Красная площадь', routeNumber: '50', dirLabel: 'Столбы' },
+    { id: 12, size: 'compact', stop: 'Садовая ул.', routeNumber: '50', dirLabel: 'Столбы' },
+  ]);
+window.busbusOpenScreen?.('widget');
+await wait();
+const plateChips = $$('.chip').filter((c) => c.textContent.includes('плашка'));
+ok(plateChips.length === 3, 'на столе видно две плашки и вариант «ещё»',
+  plateChips.map((c) => c.textContent.trim()).join(' / '));
+const secondPlate = plateChips.find((c) => c.textContent.trim().startsWith('плашка 2'));
+ok(!!secondPlate, 'вторая плашка выбирается', secondPlate?.textContent.trim());
+secondPlate?.click();
+await wait();
+const saveToPlate = $$('.btn').find((b) => b.textContent.includes('Сохранить в плашку'));
+ok(!!saveToPlate && saveToPlate.textContent.includes('2'), 'кнопка называет выбранную плашку',
+  saveToPlate?.textContent);
+const pinnedBefore = pinned;
+saveToPlate?.click();
+await wait();
+ok(widgetConfig && widgetConfig.id === 12, 'настройка уходит именно в выбранную плашку',
+  String(widgetConfig?.id));
+ok(pinned === pinnedBefore, 'вторая плашка не добавляется — настройка идёт в уже стоящую',
+  String(pinned - pinnedBefore));
+delete window.BusBusWidget.widgets;
+
 ok(errors.length === 0, 'ошибок в консоли нет', errors.join('; '));
 
 rmSync(work, { recursive: true, force: true });

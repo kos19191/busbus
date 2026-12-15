@@ -79,8 +79,14 @@ public class BusbusWidgetProvider extends AppWidgetProvider {
     static final int VARIANT_NORMAL = 1;
     static final int VARIANT_FULL = 2;
 
-    /** Сколько строк шкалы остановок максимум (совпадает с подробным layout). */
-    private static final int ROWS = 4;
+    /**
+     * Сколько ячеек в шкале остановок.
+     *
+     * Пять: выбранная остановка всегда стоит в середине, сверху — куда едет
+     * ближайшая машина, снизу — где уже ушедшая. Плашки показывают окно вокруг
+     * середины: обычная три строки, подробная все пять.
+     */
+    private static final int RAIL_SLOTS = 5;
 
     /**
      * Предел стороны растрового фона в пикселях.
@@ -113,7 +119,6 @@ public class BusbusWidgetProvider extends AppWidgetProvider {
 
     @Override
     public void onUpdate(Context context, AppWidgetManager manager, int[] ids) {
-        for (int id : ids) renderLoading(context, manager, id, variant());
         refreshAll(context);
     }
 
@@ -121,7 +126,6 @@ public class BusbusWidgetProvider extends AppWidgetProvider {
     public void onAppWidgetOptionsChanged(Context context, AppWidgetManager manager,
                                           int appWidgetId, Bundle newOptions) {
         // Размер плашки изменился — перерисовываем фон под новый размер.
-        renderLoading(context, manager, appWidgetId, variant());
         refreshAll(context);
     }
 
@@ -134,6 +138,60 @@ public class BusbusWidgetProvider extends AppWidgetProvider {
         }
     }
 
+    /**
+     * Настройка одной плашки.
+     *
+     * Плашек на столе может быть несколько, и у каждой — своя остановка:
+     * значения лежат под ключом с номером виджета («stop@12»), а если для этой
+     * плашки ничего не сохраняли — берутся общие значения, которые пишет
+     * кнопка «Добавить виджет». Так уже стоящие плашки не теряют настройку.
+     */
+    static final class Config {
+        String stop = "";
+        String query = "";
+        String routeNumber = "";
+        String kind = "bus";
+        String direction = "A";
+        String dirLabel = "";
+        String title = "";
+        int regnum = 0;
+
+        boolean ready() {
+            return !stop.isEmpty() && !query.isEmpty();
+        }
+
+        /** Ключ группы: плашки с одинаковой остановкой обновляются одним запросом. */
+        String key() {
+            return query + "|" + stop + "|" + regnum + "|" + direction;
+        }
+
+        String dirText() {
+            return dirLabel.isEmpty() ? null : "к «" + dirLabel + "»";
+        }
+
+        static Config read(SharedPreferences sp, int id) {
+            Config c = new Config();
+            c.stop = value(sp, id, "stop", "").trim();
+            c.query = value(sp, id, "query", "").trim();
+            c.routeNumber = value(sp, id, "routeNumber", "");
+            c.kind = value(sp, id, "kind", "bus");
+            c.direction = value(sp, id, "direction", "A");
+            c.dirLabel = value(sp, id, "dirLabel", "");
+            c.title = value(sp, id, "title", "");
+            c.regnum = sp.getInt(name(id, "regnum"), sp.getInt("regnum", 0));
+            return c;
+        }
+    }
+
+    /** Ключ настройки: общий или для конкретной плашки. */
+    private static String name(int id, String key) {
+        return id > 0 ? key + "@" + id : key;
+    }
+
+    private static String value(SharedPreferences sp, int id, String key, String fallback) {
+        return sp.getString(name(id, key), sp.getString(key, fallback));
+    }
+
     /** Сохранить настройку из приложения и сразу перерисовать виджеты. */
     static String saveConfig(Context context, String json) {
         try {
@@ -142,15 +200,18 @@ public class BusbusWidgetProvider extends AppWidgetProvider {
             String query = cfg.optString("query", "").trim();
             if (stop.isEmpty() || query.isEmpty()) return "Не выбраны остановка и маршрут";
             SharedPreferences sp = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+            // id > 0 — настройка конкретной плашки на столе; без него — общая,
+            // её подхватит плашка, которую добавят следующей.
+            int id = cfg.optInt("id", 0);
             SharedPreferences.Editor e = sp.edit()
-                    .putString("stop", stop)
-                    .putInt("regnum", cfg.optInt("regnum", 0))
-                    .putString("query", query)
-                    .putString("routeNumber", cfg.optString("routeNumber", ""))
-                    .putString("kind", cfg.optString("kind", "bus"))
-                    .putString("direction", cfg.optString("direction", "A"))
-                    .putString("dirLabel", cfg.optString("dirLabel", ""))
-                    .putString("title", cfg.optString("title", ""));
+                    .putString(name(id, "stop"), stop)
+                    .putInt(name(id, "regnum"), cfg.optInt("regnum", 0))
+                    .putString(name(id, "query"), query)
+                    .putString(name(id, "routeNumber"), cfg.optString("routeNumber", ""))
+                    .putString(name(id, "kind"), cfg.optString("kind", "bus"))
+                    .putString(name(id, "direction"), cfg.optString("direction", "A"))
+                    .putString(name(id, "dirLabel"), cfg.optString("dirLabel", ""))
+                    .putString(name(id, "title"), cfg.optString("title", ""));
             putLook(e, cfg);
             e.apply();
             return "ok";
@@ -220,6 +281,57 @@ public class BusbusWidgetProvider extends AppWidgetProvider {
         return out.toString();
     }
 
+    /**
+     * Список плашек на рабочем столе.
+     *
+     * Приложению нужно знать, сколько их и какая остановка уже настроена:
+     * тогда каждая плашка получает свою остановку, а не показывает одну и ту же.
+     */
+    static String widgetsList(Context context) {
+        Context app = context.getApplicationContext();
+        AppWidgetManager manager = AppWidgetManager.getInstance(app);
+        SharedPreferences sp = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        String[] sizes = {"compact", "normal", "full"};
+        List<Integer> ids = new ArrayList<>();
+        List<Integer> variants = new ArrayList<>();
+        for (int variant = VARIANT_COMPACT; variant <= VARIANT_FULL; variant++) {
+            int[] found = manager.getAppWidgetIds(new ComponentName(app, providerClass(variant)));
+            if (found == null) continue;
+            for (int id : found) {
+                ids.add(id);
+                variants.add(variant);
+            }
+        }
+        // Стабильная нумерация «плашка 1, плашка 2»: по возрастанию id.
+        for (int i = 1; i < ids.size(); i++) {
+            for (int j = i; j > 0 && ids.get(j) < ids.get(j - 1); j--) {
+                int a = ids.get(j);
+                ids.set(j, ids.get(j - 1));
+                ids.set(j - 1, a);
+                int b = variants.get(j);
+                variants.set(j, variants.get(j - 1));
+                variants.set(j - 1, b);
+            }
+        }
+        JSONArray out = new JSONArray();
+        for (int i = 0; i < ids.size(); i++) {
+            Config c = Config.read(sp, ids.get(i));
+            try {
+                JSONObject o = new JSONObject();
+                o.put("id", ids.get(i));
+                o.put("size", sizes[variants.get(i)]);
+                o.put("stop", c.stop);
+                o.put("routeNumber", c.routeNumber);
+                o.put("dirLabel", c.dirLabel);
+                o.put("title", c.title);
+                out.put(o);
+            } catch (Exception ignored) {
+                // одна битая запись не должна ломать весь список
+            }
+        }
+        return out.toString();
+    }
+
     /** Обновить, только если прошло больше ageMs — для открытия приложения. */
     static void refreshIfStale(Context context, long ageMs) {
         if (System.currentTimeMillis() - lastRefreshAt < ageMs) return;
@@ -238,55 +350,102 @@ public class BusbusWidgetProvider extends AppWidgetProvider {
         final Context app = context.getApplicationContext();
         lastRefreshAt = System.currentTimeMillis();
         final AppWidgetManager manager = AppWidgetManager.getInstance(app);
-        // Виджетов может быть три вида (компактный, обычный, подробный) —
-        // обновляем все и каждому запоминаем его вариант.
-        final List<int[]> idsByVariant = new ArrayList<>();
-        int total = 0;
+        final SharedPreferences sp = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+
+        // Плашек может быть несколько, и у каждой — своя остановка. Собираем их
+        // в группы: на одну остановку нужен один запрос к порталу, а показать
+        // результат надо всем плашкам с этой остановкой.
+        final List<Job> jobs = new ArrayList<>();
         for (int variant = VARIANT_COMPACT; variant <= VARIANT_FULL; variant++) {
             int[] found = manager.getAppWidgetIds(new ComponentName(app, providerClass(variant)));
-            int[] ids = found == null ? new int[0] : found;
-            idsByVariant.add(ids);
-            total += ids.length;
-        }
-        if (total == 0) return;
-
-        SharedPreferences sp = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
-        final String stop = sp.getString("stop", "").trim();
-        final String query = sp.getString("query", "").trim();
-        if (stop.isEmpty() || query.isEmpty()) {
-            forEach(idsByVariant, (variant, id) -> renderEmpty(app, manager, id, variant));
-            return;
-        }
-        final int regnum = sp.getInt("regnum", 0);
-        final String direction = sp.getString("direction", "A");
-        final String dirLabel = sp.getString("dirLabel", "");
-        forEach(idsByVariant, (variant, id) -> renderLoading(app, manager, id, variant));
-
-        final class Fetch extends AsyncTask<Void, Void, Arrival> {
-            @Override
-            protected Arrival doInBackground(Void... voids) {
-                String weather = weatherNow(app);
-                try {
-                    Arrival arrival = fetchArrival(query, stop, regnum, direction);
-                    arrival.weather = weather;
-                    return arrival;
-                } catch (Exception e) {
-                    Arrival failed = new Arrival();
-                    failed.weather = weather;
-                    failed.human = "—";
-                    failed.where = "Нет связи с порталом";
-                    return failed;
+            if (found == null) continue;
+            for (int id : found) {
+                Config cfg = Config.read(sp, id);
+                Job job = null;
+                for (Job candidate : jobs) {
+                    if (candidate.cfg.key().equals(cfg.key())) {
+                        job = candidate;
+                        break;
+                    }
                 }
+                if (job == null) {
+                    job = new Job(cfg);
+                    jobs.add(job);
+                }
+                job.ids.add(id);
+                job.variants.add(variant);
+            }
+        }
+        if (jobs.isEmpty()) return;
+
+        boolean anyReady = false;
+        for (Job job : jobs) {
+            if (job.cfg.ready()) {
+                anyReady = true;
+                continue;
+            }
+            for (int i = 0; i < job.ids.size(); i++) {
+                renderEmpty(app, manager, job.ids.get(i), job.variants.get(i), job.cfg);
+            }
+        }
+        if (!anyReady) return;
+        for (Job job : jobs) {
+            if (!job.cfg.ready()) continue;
+            for (int i = 0; i < job.ids.size(); i++) {
+                renderLoading(app, manager, job.ids.get(i), job.variants.get(i), job.cfg);
+            }
+        }
+
+        final class Fetch extends AsyncTask<Void, Void, List<Arrival>> {
+            @Override
+            protected List<Arrival> doInBackground(Void... voids) {
+                String weather = weatherNow(app);
+                List<Arrival> out = new ArrayList<>();
+                for (Job job : jobs) {
+                    if (!job.cfg.ready()) {
+                        out.add(null);
+                        continue;
+                    }
+                    try {
+                        Arrival arrival = fetchArrival(
+                                job.cfg.query, job.cfg.stop, job.cfg.regnum, job.cfg.direction);
+                        arrival.weather = weather;
+                        out.add(arrival);
+                    } catch (Exception e) {
+                        Arrival failed = new Arrival();
+                        failed.weather = weather;
+                        failed.human = "—";
+                        failed.where = "Нет связи с порталом";
+                        out.add(failed);
+                    }
+                }
+                return out;
             }
 
             @Override
-            protected void onPostExecute(Arrival result) {
-                final String dirText = dirLabel.isEmpty() ? null : "к «" + dirLabel + "»";
-                final Arrival data = result;
-                forEach(idsByVariant, (variant, id) -> render(app, manager, id, variant, data, dirText));
+            protected void onPostExecute(List<Arrival> results) {
+                for (int i = 0; i < jobs.size() && i < results.size(); i++) {
+                    final Arrival data = results.get(i);
+                    if (data == null) continue;
+                    final Job job = jobs.get(i);
+                    for (int k = 0; k < job.ids.size(); k++) {
+                        render(app, manager, job.ids.get(k), job.variants.get(k), data, job.cfg);
+                    }
+                }
             }
         }
         new Fetch().execute();
+    }
+
+    /** Одна остановка и плашки, которые её показывают. */
+    private static final class Job {
+        final Config cfg;
+        final List<Integer> ids = new ArrayList<>();
+        final List<Integer> variants = new ArrayList<>();
+
+        Job(Config cfg) {
+            this.cfg = cfg;
+        }
     }
 
     /** Класс провайдера для варианта плашки. */
@@ -306,19 +465,8 @@ public class BusbusWidgetProvider extends AppWidgetProvider {
     /** Сколько строк остановок помещается в варианте. */
     private static int rowsOf(int variant) {
         if (variant == VARIANT_COMPACT) return 0;
-        if (variant == VARIANT_FULL) return ROWS;
-        return 2;
-    }
-
-    private interface IdVisitor {
-        void visit(int variant, int id);
-    }
-
-    /** Пройти по всем виджетам всех вариантов. */
-    private static void forEach(List<int[]> idsByVariant, IdVisitor visitor) {
-        for (int variant = 0; variant < idsByVariant.size(); variant++) {
-            for (int id : idsByVariant.get(variant)) visitor.visit(variant, id);
-        }
+        if (variant == VARIANT_FULL) return RAIL_SLOTS;
+        return 3;
     }
 
     /** Всё, что показывает виджет: время, позиция машины и шкала остановок. */
@@ -418,27 +566,41 @@ public class BusbusWidgetProvider extends AppWidgetProvider {
         }
         if (targetOrdinal < 0) return null;
 
-        // Второй проход: ближайшая машина перед нашей остановкой.
-        int bestDist = Integer.MAX_VALUE;
-        int bestRow = -1;
-        int bestOrdinal = -1;
-        String bestBoard = null;
-        ordinal = 0;
-        for (int i = 0; i < targetRow; i++) {
+        // Номера остановок по строкам ответа: у stop-ряда — свой номер, у
+        // ts-ряда — номер той остановки, к которой машина сейчас едет.
+        int total = rows.length();
+        List<String> names = new ArrayList<>();
+        List<String> times = new ArrayList<>();
+        int[] ord = new int[total];
+        for (int i = 0; i < total; i++) {
+            JSONObject row = rows.optJSONObject(i);
+            if (row == null || !"stop".equals(row.optString("obj"))) continue;
+            ord[i] = names.size();
+            names.add(clean(row.optString("st_title", "")));
+            times.add(clean(row.optString("st_arrive", "")));
+        }
+        for (int i = total - 1, next = -1; i >= 0; i--) {
             JSONObject row = rows.optJSONObject(i);
             if (row == null) continue;
             String obj = row.optString("obj");
-            if ("stop".equals(obj)) {
-                ordinal++;
-            } else if ("ts".equals(obj)) {
-                // ordinal — номер остановки, к которой машина едет
-                int dist = targetOrdinal - ordinal;
-                if (dist >= 0 && dist < bestDist) {
-                    bestDist = dist;
-                    bestRow = i;
-                    bestOrdinal = ordinal;
-                    bestBoard = row.optString("ts_numb", "").trim();
-                }
+            if ("stop".equals(obj)) next = ord[i];
+            else if ("ts".equals(obj)) ord[i] = next < 0 ? names.size() : next;
+        }
+
+        // Ближайшая машина впереди — последний ts-ряд до нашей остановки:
+        // следующие ts-ряды в списке стоят дальше от неё.
+        int inRow = -1;
+        for (int i = 0; i < targetRow; i++) {
+            JSONObject row = rows.optJSONObject(i);
+            if (row != null && "ts".equals(row.optString("obj"))) inRow = i;
+        }
+        // Машина, которая прошла нашу остановку последней, — первый ts-ряд после неё.
+        int outRow = -1;
+        for (int i = targetRow + 1; i < total; i++) {
+            JSONObject row = rows.optJSONObject(i);
+            if (row != null && "ts".equals(row.optString("obj"))) {
+                outRow = i;
+                break;
             }
         }
 
@@ -460,42 +622,60 @@ public class BusbusWidgetProvider extends AppWidgetProvider {
             }
         }
 
-        if (bestRow >= 0) {
-            String next = nextStopName(rows, bestRow);
+        int inNext = inRow >= 0 ? ord[inRow] : -1;
+        int outNext = outRow >= 0 ? ord[outRow] : -1;
+        int dist = inNext >= 0 ? Math.max(0, targetOrdinal - inNext) : -1;
+        boolean busHere = inNext == targetOrdinal;
+
+        if (inRow >= 0) {
+            String board = rows.optJSONObject(inRow).optString("ts_numb", "").trim();
             StringBuilder sb = new StringBuilder();
-            if (bestBoard != null && !bestBoard.isEmpty()) sb.append("борт ").append(bestBoard).append(" · ");
-            sb.append(next == null || next.isEmpty() ? "машина на линии" : "едет к «" + next + "»");
-            if (bestDist == 0) {
-                sb.append(" · на подходе");
-            } else {
-                sb.append(" · через ").append(bestDist).append(" ").append(stopsWord(bestDist));
-            }
+            if (!board.isEmpty()) sb.append("борт ").append(board).append(" · ");
+            sb.append(inNext >= 0 && inNext < names.size() && !names.get(inNext).isEmpty()
+                    ? "едет к «" + names.get(inNext) + "»"
+                    : "машина на линии");
+            sb.append(dist == 0 ? " · на подходе" : " · через " + dist + " " + stopsWord(dist));
             out.where = sb.toString();
+        } else if (outRow >= 0) {
+            // Машины впереди нет — так и скажем, но покажем, что предыдущая уже ушла.
+            out.where = "машин впереди не видно";
         }
 
-        // Шкала: три остановки впереди машины (первая — та, к которой она едет).
-        // «Вы здесь» текстом не пишем: своя остановка выделяется точкой, а место
-        // машины на шкале показывает значок автобуса.
-        int from = bestOrdinal >= 0 ? bestOrdinal : targetOrdinal;
-        List<Row> window = new ArrayList<>();
-        ordinal = 0;
-        for (int i = 0; i < rows.length() && window.size() < ROWS; i++) {
-            JSONObject row = rows.optJSONObject(i);
-            if (row == null || !"stop".equals(row.optString("obj"))) continue;
-            if (ordinal >= from) {
-                String name = clean(row.optString("st_title", ""));
-                String time = clean(row.optString("st_arrive", ""));
-                // Строка может быть сразу и «где машина», и «ваша остановка»:
-                // тогда на шкале и автобус, и акцентное кольцо вокруг точки.
-                boolean isBus = ordinal == from && bestOrdinal >= 0;
-                boolean isMine = ordinal == targetOrdinal;
-                String role = isBus && isMine ? "bus+mine" : isBus ? "bus" : isMine ? "mine" : "";
-                window.add(new Row(name, time, role));
-            }
-            ordinal++;
+        // Шкала строится вокруг выбранной остановки — она всегда в середине.
+        // Сверху — остановка, к которой подъезжает ближайшая машина, снизу —
+        // та, к которой уже ушла предыдущая: видно и «кто придёт», и «кто
+        // только что прошёл». «Вы здесь» текстом не пишем: своя остановка
+        // выделена акцентным кольцом, а машины — значком автобуса.
+        int center = RAIL_SLOTS / 2;
+        List<Row> rail = new ArrayList<>();
+        for (int i = 0; i < RAIL_SLOTS; i++) rail.add(null);
+        rail.set(center, railRow(names, times, targetOrdinal, busHere ? "bus+mine" : "mine"));
+        if (inRow >= 0 && !busHere) {
+            // Машина ещё не доехала до нас: сверху остановка, к которой она едет.
+            rail.set(center - 1, railRow(names, times, inNext, "bus"));
+        } else {
+            // Машина на перегоне к нам: сверху та остановка, с которой она ушла.
+            rail.set(center - 1, railRow(names, times, targetOrdinal - 1, ""));
         }
-        out.rows.addAll(window);
+        if (outRow >= 0) {
+            rail.set(center + 1, railRow(names, times, outNext, "passed"));
+        } else {
+            rail.set(center + 1, railRow(names, times, targetOrdinal + 1, ""));
+        }
+        // Края шкалы (подробный размер): ещё по остановке с каждой стороны.
+        int aboveEdge = inRow >= 0 && !busHere ? inNext - 1 : targetOrdinal - 2;
+        rail.set(center - 2, railRow(names, times, aboveEdge, ""));
+        int belowEdge = outRow >= 0 ? outNext + 1 : targetOrdinal + 2;
+        rail.set(center + 2, railRow(names, times, belowEdge, ""));
+
+        out.rows.addAll(rail);
         return out;
+    }
+
+    /** Строка шкалы по номеру остановки в маршруте; за пределами — пустая. */
+    private static Row railRow(List<String> names, List<String> times, int ordinal, String role) {
+        if (ordinal < 0 || ordinal >= names.size()) return null;
+        return new Row(names.get(ordinal), times.get(ordinal), role);
     }
 
     /** «1 остановку», «3 остановки», «5 остановок». */
@@ -505,19 +685,6 @@ public class BusbusWidgetProvider extends AppWidgetProvider {
         if (m10 == 1 && m100 != 11) return "остановку";
         if (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14)) return "остановки";
         return "остановок";
-    }
-
-    /** Следующая остановка после строки i — по ней узнаём направление. */
-    private static String nextStopName(JSONArray rows, int index) {
-        for (int j = index + 1; j < rows.length(); j++) {
-            JSONObject next = rows.optJSONObject(j);
-            if (next == null) continue;
-            if ("stop".equals(next.optString("obj"))) {
-                String name = clean(next.optString("st_title", ""));
-                return name.isEmpty() ? null : name;
-            }
-        }
-        return null;
     }
 
     /**
@@ -676,7 +843,7 @@ public class BusbusWidgetProvider extends AppWidgetProvider {
         float density = ctx.getResources().getDisplayMetrics().density;
         int cell = Math.round(16f * density);
         int w = Math.max(1, Math.round(11f * density));
-        int visible = Math.max(1, Math.min(ROWS, visibleRows));
+        int visible = Math.max(1, Math.min(RAIL_SLOTS, visibleRows));
         int h = cell * visible;
         Bitmap bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
         Canvas canvas = new Canvas(bitmap);
@@ -704,6 +871,16 @@ public class BusbusWidgetProvider extends AppWidgetProvider {
                     dot.setColor(look.accent);
                     canvas.drawCircle(cx, cy, cell * 0.24f, dot);
                 }
+                if (row.role.contains("passed")) {
+                    // Машина, которая уже прошла остановку: тот же автобус, но
+                    // приглушённый — она уехала, а не подъезжает.
+                    String glyph = "🚌";
+                    busPaint.setAlpha(110);
+                    canvas.drawText(glyph, cx - busPaint.measureText(glyph) / 2f, cy + cell * 0.32f, busPaint);
+                    busPaint.setAlpha(255);
+                    busDrawn = true;
+                    continue;
+                }
                 if (row.role.contains("bus")) {
                     // Где машина прямо сейчас: автобус стоит на шкале выше
                     // остановки, к которой едет.
@@ -728,14 +905,22 @@ public class BusbusWidgetProvider extends AppWidgetProvider {
 
     /** Id имён остановок для плашки с указанным числом строк. */
     private static int[] nameIds(int rows) {
-        if (rows == 2) return new int[]{R.id.widget_stop1_name, R.id.widget_stop2_name};
-        return new int[]{R.id.widget_stop1_name, R.id.widget_stop2_name, R.id.widget_stop3_name, R.id.widget_stop4_name};
+        int[] all = {R.id.widget_stop1_name, R.id.widget_stop2_name, R.id.widget_stop3_name,
+                R.id.widget_stop4_name, R.id.widget_stop5_name};
+        int n = Math.max(0, Math.min(rows, all.length));
+        int[] out = new int[n];
+        System.arraycopy(all, 0, out, 0, n);
+        return out;
     }
 
     /** Id времени остановок для плашки с указанным числом строк. */
     private static int[] timeIds(int rows) {
-        if (rows == 2) return new int[]{R.id.widget_stop1_time, R.id.widget_stop2_time};
-        return new int[]{R.id.widget_stop1_time, R.id.widget_stop2_time, R.id.widget_stop3_time, R.id.widget_stop4_time};
+        int[] all = {R.id.widget_stop1_time, R.id.widget_stop2_time, R.id.widget_stop3_time,
+                R.id.widget_stop4_time, R.id.widget_stop5_time};
+        int n = Math.max(0, Math.min(rows, all.length));
+        int[] out = new int[n];
+        System.arraycopy(all, 0, out, 0, n);
+        return out;
     }
 
     /** Плашка номера маршрута: цвет по виду транспорта. */
@@ -765,33 +950,34 @@ public class BusbusWidgetProvider extends AppWidgetProvider {
         return new int[]{width, height};
     }
 
-    private static void renderEmpty(Context context, AppWidgetManager manager, int id, int variant) {
+    private static void renderEmpty(Context context, AppWidgetManager manager, int id, int variant,
+                                    Config cfg) {
         Arrival arrival = new Arrival();
         arrival.human = "—";
         arrival.where = "Выберите остановку: Настройки → Виджет на рабочем столе";
-        render(context, manager, id, variant, arrival, null);
+        render(context, manager, id, variant, arrival, cfg);
     }
 
-    private static void renderLoading(Context context, AppWidgetManager manager, int id, int variant) {
-        SharedPreferences sp = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
-        String dir = sp.getString("dirLabel", "");
+    private static void renderLoading(Context context, AppWidgetManager manager, int id, int variant,
+                                      Config cfg) {
         Arrival arrival = new Arrival();
         arrival.human = "обновляю…";
         arrival.where = "смотрю, где машина…";
-        render(context, manager, id, variant, arrival, dir.isEmpty() ? null : "к «" + dir + "»");
+        render(context, manager, id, variant, arrival, cfg);
     }
 
     /** Собрать и отправить виджет. */
     private static void render(Context context, AppWidgetManager manager, int id, int variant,
-                               Arrival arrival, String dir) {
+                               Arrival arrival, Config cfg) {
         SharedPreferences sp = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         Look look = Look.read(sp);
         final float fontScale = look.font / 100f;
 
-        String title = sp.getString("title", "");
-        String badge = sp.getString("routeNumber", "");
-        String kind = sp.getString("kind", "bus");
-        boolean configured = !sp.getString("stop", "").isEmpty() && !sp.getString("query", "").isEmpty();
+        final String dir = cfg.dirText();
+        String title = cfg.title;
+        String badge = cfg.routeNumber;
+        String kind = cfg.kind;
+        boolean configured = cfg.ready();
         if (title.isEmpty()) title = "KrasBus";
 
         RemoteViews views = new RemoteViews(context.getPackageName(), layoutOf(variant));
@@ -822,14 +1008,19 @@ public class BusbusWidgetProvider extends AppWidgetProvider {
         views.setTextViewText(R.id.widget_position, arrival.where == null ? "" : arrival.where);
         views.setTextColor(R.id.widget_position, look.muted);
 
-        // Шкала остановок: в компактной плашке её нет вовсе.
+        // Шкала остановок: в компактной плашке её нет вовсе. Из полной шкалы
+        // берём окно вокруг середины — там всегда наша остановка.
         int[] nameIds = hasStops ? nameIds(rows) : new int[0];
         int[] timeIds = hasStops ? timeIds(rows) : new int[0];
+        List<Row> window = new ArrayList<>();
         if (hasStops) {
-            views.setImageViewBitmap(R.id.widget_rail, railBitmap(context, arrival.rows, look, rows));
+            int start = Math.max(0, (arrival.rows.size() - rows) / 2);
+            int end = Math.min(arrival.rows.size(), start + rows);
+            window = arrival.rows.subList(start, end);
+            views.setImageViewBitmap(R.id.widget_rail, railBitmap(context, window, look, rows));
         }
         for (int i = 0; i < nameIds.length; i++) {
-            Row row = i < arrival.rows.size() ? arrival.rows.get(i) : null;
+            Row row = i < window.size() ? window.get(i) : null;
             String name = row == null ? "" : row.name;
             // «Вы здесь» текстом не пишем — своя остановка выделена точкой и
             // жирным начертанием, а машину на шкале показывает автобус.
