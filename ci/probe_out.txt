@@ -1,0 +1,18 @@
+
+########## 1. КАНДИДАТЫ ИДЕНТИФИКАТОРА ЭЛЕКТРОБУСА ##########
+--- m=1 http=200 bytes=16640
+"marsh_title":"1" "ts_type_id":7 "ts_type_title":"\u042d\u041b\u0415\u041a\u0422\u0420\u041e\u0411\u0423\u0421"  стоп-строк=75
+curl: (28) Connection timed out after 45000 milliseconds
+.github/probe.sh: line 13: m_1___.json: No such file or directory
+--- m=1э http=000ERR bytes=0
+ стоп-строк=0
+--- m=1 э http=200 bytes=3
+ стоп-строк=0
+--- m=7-1 http=200 bytes=3
+ стоп-строк=0
+curl: (28) Connection timed out after 45000 milliseconds
+.github/probe.sh: line 13: m_1_7_.json: No such file or directory
+--- m=1_7 http=000ERR bytes=0
+ стоп-строк=0
+
+########## 2. СПИСОК ОСТАНОВОК ЭЛЕКТРОБУСА (первые 8) ##########
