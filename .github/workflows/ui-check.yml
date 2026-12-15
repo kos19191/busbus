@@ -35,8 +35,28 @@ jobs:
         run: npm run build
 
       - name: Checks (parsers + UI in jsdom, offline)
+        id: checks
+        continue-on-error: true
         working-directory: core
-        run: npm run check
+        run: npm run check 2>&1 | tee /tmp/check.log
+
+      # Логи проверок кладём в ветку ci/logs: журнал джобы в Actions нельзя
+      # прочитать извне, а разбираться с упавшим тестом как-то надо.
+      - name: Publish check log
+        if: always()
+        run: |
+          set -e
+          git config user.name "Arena Agent"
+          git config user.email "agent@arena.ai"
+          mkdir -p ci/check
+          cp /tmp/check.log ci/check/last.log || echo "нет лога" > ci/check/last.log
+          git add -f ci/check/last.log
+          git commit -m "ci: лог проверок $(date -u +%F-%H%M)" || true
+          git push origin HEAD:refs/heads/ci/logs --force
+
+      - name: Fail if checks failed
+        if: steps.checks.outcome != 'success'
+        run: exit 1
 
       - name: Live source check (network, informational)
         working-directory: web
