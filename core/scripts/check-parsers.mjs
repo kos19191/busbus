@@ -228,6 +228,28 @@ const asyncRes = await httpGet('https://example.org/x');
 ok(asyncRes.status === 200 && asyncRes.text.includes('ok'), 'ответ приходит через BusBusHttp.onResponse', asyncRes.text);
 ok(asyncCalls === 1, 'запрос уходит в нативную часть, а не блокирует JS', String(asyncCalls));
 
+// Метод моста вызывается через объект, а не «отвязанной» функцией: Android
+// отказывает такому вызову («Java bridge method can't be invoked on a
+// non-injected object»), и приложение оставалось без данных портала.
+let thisWasBridge = false;
+const strictBridge = {
+  httpGetAsync(url, id) {
+    thisWasBridge = this === strictBridge;
+    if (!thisWasBridge) {
+      throw new Error("Error invoking httpGetAsync: Java bridge method can't be invoked on a non-injected object");
+    }
+    setTimeout(
+      () => globalThis.BusBusHttp.onResponse(id, JSON.stringify({ status: 200, text: '{"marsh":1}', headers: {} })),
+      0,
+    );
+  },
+};
+globalThis.BusBusAndroid = strictBridge;
+installAndroidBridge();
+const strictRes = await httpGet('https://example.org/z');
+ok(thisWasBridge, 'мост вызывается у своего объекта (иначе Android отвечает non-injected object)');
+ok(strictRes.text.includes('marsh'), 'ответ через строгий мост доходит до ядра', strictRes.text);
+
 // Молчащая нативная часть — таймаут в JS, а не вечное ожидание.
 globalThis.BusBusAndroid = { httpGetAsync: () => {} };
 installAndroidBridge();

@@ -130,8 +130,7 @@ function installAsyncBridge(bridge: AndroidBridge): void {
   setNativeHttpImpl(
     (req) =>
       new Promise<HttpResponse>((resolve, reject) => {
-        const call = bridge.httpGetAsync;
-        if (typeof call !== 'function') {
+        if (typeof bridge.httpGetAsync !== 'function') {
           reject(new Error('мост не умеет асинхронные запросы'));
           return;
         }
@@ -144,7 +143,11 @@ function installAsyncBridge(bridge: AndroidBridge): void {
         }, req.timeoutMs ?? 20000);
         pending.set(id, { resolve, reject, timer });
         try {
-          call(req.url, id);
+          // Именно вызов через объект (bridge.httpGetAsync(...)), а не через
+          // вынесенную в переменную функцию: методу Java-моста нужен this —
+          // иначе Android отвечает «Java bridge method can't be invoked on a
+          // non-injected object», и приложение остаётся без связи с порталом.
+          bridge.httpGetAsync(req.url, id);
         } catch (e) {
           pending.delete(id);
           clearTimeout(timer);
