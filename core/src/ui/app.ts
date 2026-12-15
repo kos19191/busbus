@@ -206,6 +206,21 @@ export class BusApp {
   /** Оформление виджета: тема, прозрачность, акцент. */
   private widgetLook: WidgetLook = loadWidgetLook();
 
+  /**
+   * Какой из трёх виджетов добавить: компактный (1–2 клетки), обычный (2)
+   * или подробный (3). Размер выбирается в приложении, а не угадывается:
+   * на столе плашка занимает ровно столько места, сколько нужно.
+   */
+  private widgetSize: 'compact' | 'normal' | 'full' = (() => {
+    try {
+      const saved = localStorage.getItem('busbus.widget.size');
+      if (saved === 'compact' || saved === 'normal' || saved === 'full') return saved;
+    } catch {
+      /* приватный режим */
+    }
+    return 'normal';
+  })();
+
   private refs: { root: HTMLElement; topbar: HTMLElement; sheet: HTMLElement; tabbar: HTMLElement } | null = null;
   /** Какой экран сейчас нарисован в листе — чтобы отличить обновление от перехода. */
   private sheetKey?: string;
@@ -1689,6 +1704,42 @@ export class BusApp {
           : 'Выберите маршрут, направление и остановку — кнопка ниже станет активной.',
       ),
     );
+    // Размер плашки: три варианта, чтобы виджет не занимал пол-экрана.
+    const sizes: { id: 'compact' | 'normal' | 'full'; label: string; hint: string }[] = [
+      { id: 'compact', label: 'компактный', hint: '1–2 клетки: маршрут, время, где машина' },
+      { id: 'normal', label: 'обычный', hint: '2 клетки: плюс две остановки и погода' },
+      { id: 'full', label: 'подробный', hint: '3 клетки: шкала из четырёх остановок' },
+    ];
+    const sizeRow = h(
+      'div',
+      { class: 'chip-row chip-row--wrap', style: { marginTop: '10px' } },
+      ...sizes.map((item) =>
+        h(
+          'button',
+          {
+            class: `chip${this.widgetSize === item.id ? ' chip--active' : ''}`,
+            type: 'button',
+            title: item.hint,
+            onClick: () => {
+              this.widgetSize = item.id;
+              try {
+                localStorage.setItem('busbus.widget.size', item.id);
+              } catch {
+                /* приватный режим */
+              }
+              this.renderSheet();
+            },
+          },
+          item.label,
+        ),
+      ),
+    );
+    finalCard.append(
+      h('div', { class: 'card__hint', style: { marginTop: '12px' } }, 'Размер плашки на рабочем столе'),
+      sizeRow,
+      h('div', { class: 'card__hint', style: { marginTop: '6px' } }, sizes.find((x) => x.id === this.widgetSize)?.hint ?? ''),
+    );
+
     finalCard.append(
       h(
         'button',
@@ -1705,7 +1756,9 @@ export class BusApp {
             this.saveWidget();
           },
         },
-        ready ? 'Добавить виджет на рабочий стол' : 'Выберите маршрут, направление и остановку',
+        ready
+          ? `Добавить виджет · ${sizes.find((x) => x.id === this.widgetSize)?.label ?? 'обычный'}`
+          : 'Выберите маршрут, направление и остановку',
       ),
     );
     const current = this.widgetSaved ?? saved;
@@ -1820,7 +1873,9 @@ export class BusApp {
       title: `${route.number} · ${cfg.stop}`,
       ...this.widgetLookPayload(),
     };
-    const bridge = (window as unknown as { BusBusWidget?: { configure?: (json: string) => string; pin?: () => boolean } }).BusBusWidget;
+    const bridge = (window as unknown as {
+      BusBusWidget?: { configure?: (json: string) => string; pin?: (size?: string) => boolean };
+    }).BusBusWidget;
     if (!bridge?.configure) {
       // Старый APK без моста: нельзя делать вид, что настройка сохранена.
       this.toast('Этот APK не умеет виджет — обновите приложение');
@@ -1839,7 +1894,7 @@ export class BusApp {
       } catch {
         /* приватный режим — не критично */
       }
-      const pinned = bridge.pin?.();
+      const pinned = bridge.pin?.(this.widgetSize);
       this.toast(pinned ? 'Виджет добавлен на рабочий стол' : 'Настройка сохранена');
     } catch (e) {
       this.toast(`Виджет: ${(e as Error).message}`);

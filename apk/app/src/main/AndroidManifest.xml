@@ -30,16 +30,45 @@
         </provider>
 
         <!-- Виджет «когда подойдёт автобус». Настройку присылает приложение,
-             сам виджет только читает её и опрашивает портал. -->
+             сам виджет только читает её и опрашивает портал.
+
+             Три размера на выбор: в списке виджетов это три отдельные плашки
+             (компактная, обычная, подробная) — так человек сам решает, сколько
+             места на столе занимать. -->
         <receiver
             android:name=".BusbusWidgetProvider"
-            android:exported="false">
+            android:exported="false"
+            android:label="@string/widget_name_normal">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/widget_info" />
+        </receiver>
+
+        <receiver
+            android:name=".BusbusWidgetCompactProvider"
+            android:exported="false"
+            android:label="@string/widget_name_compact">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_info_compact" />
+        </receiver>
+
+        <receiver
+            android:name=".BusbusWidgetFullProvider"
+            android:exported="false"
+            android:label="@string/widget_name_full">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_info_full" />
         </receiver>
 
         <activity

@@ -164,6 +164,10 @@ ok(text().includes('1. Маршрут'), 'первый шаг — маршрут
 // Кнопка добавления видна сразу и объясняет, чего не хватает.
 const saveBtnEarly = $$('.btn').find((b) => b.textContent.includes('Выберите маршрут, направление и остановку'));
 ok(!!saveBtnEarly, 'кнопка добавления видна сразу и объясняет, чего не хватает');
+// Три размера виджета на выбор — чтобы плашка не занимала пол-экрана.
+const sizeLabels = $$('.chip').map((c) => c.textContent.trim());
+ok(sizeLabels.includes('компактный') && sizeLabels.includes('обычный') && sizeLabels.includes('подробный'),
+  'есть три размера виджета', sizeLabels.filter((l) => ['компактный', 'обычный', 'подробный'].includes(l)).join('/'));
 
 // ---- Оформление виджета: тема, прозрачность, акцент ----
 ok(!!$('.widget-look'), 'в настройке виджета есть раздел оформления');
@@ -232,6 +236,7 @@ ok($$('.card--summary').length === 3, 'все три шага свёрнуты �
 // Мост нативной части подменяем: проверяем, что настройка реально уходит в APK.
 let widgetConfig = null;
 let pinned = 0;
+const pinnedSizes = [];
 const lookPayloads = [];
 window.BusBusWidget = {
   configure: (json) => {
@@ -242,8 +247,9 @@ window.BusBusWidget = {
     lookPayloads.push(JSON.parse(json));
     return 'ok';
   },
-  pin: () => {
+  pin: (size) => {
     pinned++;
+    pinnedSizes.push(size);
     return true;
   },
   current: () => '',
@@ -266,6 +272,18 @@ ok(widgetConfig && widgetConfig.font === 120, 'размер шрифта вид�
 ok(widgetConfig && !!widgetConfig.ink && !!widgetConfig.muted && !!widgetConfig.line, 'в настройке вся палитра темы',
   widgetConfig ? `${widgetConfig.bg}/${widgetConfig.ink}/${widgetConfig.line}` : '');
 ok(pinned === 1, 'приложение просит добавить виджет на стол', String(pinned));
+ok(pinnedSizes[0] === 'normal', 'по умолчанию добавляется обычный размер', String(pinnedSizes[0]));
+
+// Размер выбирается в приложении: компактный не занимает пол-экрана.
+$$('.chip').find((c) => c.textContent.trim() === 'компактный').click();
+await wait();
+ok(window.localStorage.getItem('busbus.widget.size') === 'compact', 'выбранный размер запоминается');
+const saveCompact = $$('.btn').find((b) => b.textContent.includes('Добавить виджет'));
+ok(saveCompact.textContent.includes('компактный'), 'кнопка называет выбранный размер', saveCompact.textContent);
+saveCompact.click();
+await wait();
+ok(pinnedSizes[pinnedSizes.length - 1] === 'compact', 'в нативный виджет уходит выбранный размер',
+  String(pinnedSizes[pinnedSizes.length - 1]));
 
 // Оформление можно менять, не перевыбирая остановку: уходит в мост look.
 const alpha60 = $$('.widget-look .chip').find((c) => c.textContent.trim() === '60%');
@@ -342,6 +360,18 @@ ok(widgetJava.includes('🚌'), 'место машины показываетс�
 ok(widgetJava.includes('MAX_CARD_PX'), 'фон виджета ограничен по размеру (лимит Binder)');
 ok(!/<Space/.test(widgetXml), 'в разметке виджета нет Space — его принимают не все лаунчеры');
 ok(/center_vertical/.test(widgetXml), 'содержимое виджета центрируется по высоте, а не растягивается');
+
+// Три размера нативной плашки: свой провайдер, своя минимальная высота.
+const infoDir = join(root, 'apk/app/src/main/res/xml');
+const heights = ['widget_info_compact.xml', 'widget_info.xml', 'widget_info_full.xml'].map((f) => {
+  const raw = readFileSync(join(infoDir, f), 'utf8');
+  return Number((raw.match(/minHeight="(\d+)dp"/) ?? [])[1] ?? 0);
+});
+ok(heights[0] < heights[1] && heights[1] < heights[2], 'три размера виджета: компактный, обычный, подробный', heights.join('/'));
+ok(heights[0] <= 80, 'компактный виджет — не выше одной-двух клеток', `${heights[0]}dp`);
+const manifest = readFileSync(join(root, 'apk/app/src/main/AndroidManifest.xml'), 'utf8');
+ok((manifest.match(/android.appwidget.action.APPWIDGET_UPDATE/g) ?? []).length === 3,
+  'в списке виджетов три плашки', String((manifest.match(/APPWIDGET_UPDATE/g) ?? []).length));
 
 ok(errors.length === 0, 'ошибок в консоли нет', errors.join('; '));
 

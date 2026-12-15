@@ -1,14 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  Виджет «когда подойдёт автобус» в стиле карточки из макета.
+  Виджет «когда подойдёт автобус»: карточка в стиле утверждённого макета.
 
-  Плашка маршрута, название остановки и ⟳ сверху; крупно — через сколько минут
-  и во сколько; ниже — где машина и через сколько остановок будет у вас; затем
-  шкала остановок с точкой машины и «вы здесь»; внизу мелким погода и
-  направление.
-
-  Цвета и прозрачность карточки задаёт приложение (тема + ползунок прозрачности):
-  фон рисуется растровой карточкой (widget_card_bg), остальное красится из кода.
+  Вариантов три — компактный (2 строк остановок), обычный и подробный:
+  у каждого свой appwidget-provider и своя минимальная высота, поэтому в списке
+  виджетов видно три размера на выбор. Цвета и прозрачность приходят из
+  приложения, фон рисуется растром (widget_card_bg).
 -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/widget_root"
@@ -42,10 +39,10 @@
                 android:layout_height="wrap_content"
                 android:background="@drawable/widget_badge_bus"
                 android:gravity="center"
-                android:minWidth="30dp"
-                android:paddingLeft="7dp"
+                android:minWidth="28dp"
+                android:paddingLeft="6dp"
                 android:paddingTop="1dp"
-                android:paddingRight="7dp"
+                android:paddingRight="6dp"
                 android:paddingBottom="1dp"
                 android:textColor="#FFFFFF"
                 android:textSize="12sp"
@@ -133,7 +130,7 @@
             <ImageView
                 android:id="@+id/widget_rail"
                 android:layout_width="11dp"
-                android:layout_height="64dp"
+                android:layout_height="32dp"
                 android:contentDescription="@null"
                 android:scaleType="fitXY" />
 
@@ -153,22 +150,9 @@
                     <TextView android:id="@+id/widget_stop2_name" style="@style/WidgetStopName" />
                     <TextView android:id="@+id/widget_stop2_time" style="@style/WidgetStopTime" />
                 </LinearLayout>
-
-                <LinearLayout style="@style/WidgetStopRow">
-                    <TextView android:id="@+id/widget_stop3_name" style="@style/WidgetStopName" />
-                    <TextView android:id="@+id/widget_stop3_time" style="@style/WidgetStopTime" />
-                </LinearLayout>
-
-                <LinearLayout style="@style/WidgetStopRow">
-                    <TextView android:id="@+id/widget_stop4_name" style="@style/WidgetStopName" />
-                    <TextView android:id="@+id/widget_stop4_time" style="@style/WidgetStopTime" />
-                </LinearLayout>
             </LinearLayout>
         </LinearLayout>
 
-        <!-- Подвал идёт сразу за шкалой: пустой Space в RemoteViews
-             поддерживают не все лаунчеры, а при штатной высоте плашки
-             подвал и так стоит внизу. -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"

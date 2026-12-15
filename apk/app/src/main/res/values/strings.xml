@@ -3,5 +3,8 @@
     <string name="app_name">KrasBus</string>
 
     <string name="widget_description">KrasBus: когда подойдёт автобус</string>
+    <string name="widget_name_compact">KrasBus · компактный</string>
+    <string name="widget_name_normal">KrasBus</string>
+    <string name="widget_name_full">KrasBus · подробный</string>
     <string name="widget_refresh">Обновить прогноз</string>
 </resources>

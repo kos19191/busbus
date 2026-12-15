@@ -326,13 +326,21 @@ public class MainActivity extends AppCompatActivity {
             return BusbusWidgetProvider.currentConfig(MainActivity.this);
         }
 
-        /** Попросить систему добавить виджет на рабочий стол (Android 8+). */
+        /**
+         * Попросить систему добавить виджет на рабочий стол (Android 8+).
+         *
+         * size: compact | normal | full — какую из трёх плашек добавить:
+         * компактную (1–2 клетки), обычную (2) или подробную (3).
+         */
         @android.webkit.JavascriptInterface
-        public boolean pin() {
+        public boolean pin(String size) {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false;
             final AppWidgetManager manager = AppWidgetManager.getInstance(MainActivity.this);
             if (!manager.isRequestPinAppWidgetSupported()) return false;
-            final ComponentName provider = new ComponentName(MainActivity.this, BusbusWidgetProvider.class);
+            Class<?> target = BusbusWidgetProvider.class;
+            if ("compact".equals(size)) target = BusbusWidgetCompactProvider.class;
+            else if ("full".equals(size)) target = BusbusWidgetFullProvider.class;
+            final ComponentName provider = new ComponentName(MainActivity.this, target);
             runOnUiThread(new Runnable() {
                 @Override
                 public void run() {
