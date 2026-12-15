@@ -507,6 +507,31 @@ ok(pinned === pinnedBefore, 'вторая плашка не добавляетс
   String(pinned - pinnedBefore));
 delete window.BusBusWidget.widgets;
 
+// Сбойная отрисовка не должна оставлять пустой экран: показываем карточку с
+// объяснением и кнопкой «На главную» (жалоба «ничего не открывается»).
+const routePanel = app.renderRoutesPanel;
+app.renderRoutesPanel = () => {
+  throw new Error('проверка сбоя отрисовки');
+};
+app.tab = 'routes';
+app.view = 'list';
+app.renderSheet();
+await wait();
+ok(text().includes('Экран не открылся'), 'при сбое отрисовки видно объяснение, а не пустота');
+const homeBtn = $$('.btn').find((b) => b.textContent.includes('На главную'));
+ok(!!homeBtn, 'из сбоя есть выход на главную');
+app.renderRoutesPanel = routePanel;
+homeBtn?.click();
+await wait();
+ok($$('.route-tile').length > 0, '«На главную» возвращает к списку маршрутов');
+
+// Нативные проверки: сеть уходит из потока интерфейса, виджет не копит очереди.
+const mainJava = readFileSync(join(root, 'apk/app/src/main/java/ru/busbus/app/MainActivity.java'), 'utf8');
+ok(mainJava.includes('httpGetAsync'), 'сетевые запросы уходят из потока интерфейса (async-мост)');
+ok(/setConnectTimeout\(8000\)/.test(mainJava), 'таймаут соединения короче — мёртвая сеть не держит минуту');
+ok(/private static boolean refreshing/.test(widgetJava), 'виджет не копит обновления очередью');
+ok(/TIMEOUT_MS = 8000/.test(widgetJava), 'у виджета тоже короткий таймаут');
+
 ok(errors.length === 0, 'ошибок в консоли нет', errors.join('; '));
 
 rmSync(work, { recursive: true, force: true });

@@ -25,7 +25,7 @@ const bundle = join(work, 'bundle.mjs');
 writeFileSync(
   entry,
   `export { parseKrskPayload, krkKindOf, krkQueryOf, KrskProvider, krkAllRoutes, krkStopsIndex, krkRoutesAtStop, krkStopSides, krkStaticStops } from '${join(root, 'core/src/transport/krsk.ts').replace(/\\/g, '/')}';
-export { installAndroidBridge, isNativeHttp, setHttpImpl } from '${join(root, 'core/src/transport/http.ts').replace(/\\/g, '/')}';
+export { installAndroidBridge, isNativeHttp, setHttpImpl, httpGet } from '${join(root, 'core/src/transport/http.ts').replace(/\\/g, '/')}';
 export { loadSnapshot, SnapshotProvider } from '${join(root, 'core/src/transport/snapshot.ts').replace(/\\/g, '/')}';
 export { DemoProvider } from '${join(root, 'core/src/data/demo.ts').replace(/\\/g, '/')}';
 export { createProvider } from '${join(root, 'core/src/transport/index.ts').replace(/\\/g, '/')}';
@@ -53,6 +53,7 @@ const {
   installAndroidBridge,
   isNativeHttp,
   setHttpImpl,
+  httpGet,
   loadSnapshot,
   SnapshotProvider,
   DemoProvider,
@@ -208,6 +209,37 @@ globalThis.BusBusAndroid = {
 ok(installAndroidBridge() === true, 'мост Android устанавливается');
 ok(isNativeHttp() === true, 'мост включает прямой доступ к порталу (не срез)');
 delete globalThis.BusBusAndroid;
+
+// Асинхронный мост: сеть не блокирует интерфейс, ответ приходит в JS-колбэк.
+// Раньше синхронный httpGet держал поток WebView до таймаута — приложение
+// выглядело зависшим, не открывались экраны.
+let asyncCalls = 0;
+globalThis.BusBusAndroid = {
+  httpGetAsync: (url, id) => {
+    asyncCalls++;
+    setTimeout(
+      () => globalThis.BusBusHttp.onResponse(id, JSON.stringify({ status: 200, text: '{"ok":1}', headers: {} })),
+      0,
+    );
+  },
+};
+ok(installAndroidBridge() === true, 'асинхронный мост Android устанавливается');
+const asyncRes = await httpGet('https://example.org/x');
+ok(asyncRes.status === 200 && asyncRes.text.includes('ok'), 'ответ приходит через BusBusHttp.onResponse', asyncRes.text);
+ok(asyncCalls === 1, 'запрос уходит в нативную часть, а не блокирует JS', String(asyncCalls));
+
+// Молчащая нативная часть — таймаут в JS, а не вечное ожидание.
+globalThis.BusBusAndroid = { httpGetAsync: () => {} };
+installAndroidBridge();
+let timedOut = false;
+try {
+  await httpGet('https://example.org/y', { timeoutMs: 40 });
+} catch {
+  timedOut = true;
+}
+ok(timedOut, 'если нативная часть молчит, запрос падает по таймауту, а не висит');
+delete globalThis.BusBusAndroid;
+delete globalThis.BusBusHttp;
 
 // Кнопка «Обновить» должна перечитывать файл, а не отдавать память
 let fetches = 0;

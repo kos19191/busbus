@@ -219,37 +219,45 @@ public class MainActivity extends AppCompatActivity {
      * fetch. Никаких посредников и прокси не нужно.
      */
     private class NativeBridge {
+        /**
+         * Синхронный вариант запроса — оставлен для старых сборок веб-ядра.
+         *
+         * Важно: вызов из JavaScript выполняется в потоке WebView, поэтому на
+         * медленной сети приложение замирает до таймаута. Новое ядро ходит
+         * через {@link #httpGetAsync}.
+         */
         @android.webkit.JavascriptInterface
         public String httpGet(String url) {
-            HttpURLConnection conn = null;
-            try {
-                if (url == null || !(url.startsWith("https://") || url.startsWith("http://"))) {
-                    return errorEnvelope("bad url");
+            return fetchUrl(url);
+        }
+
+        /**
+         * Асинхронный запрос: сеть — в отдельном потоке, ответ — в JS.
+         *
+         * Раньше синхронный httpGet блокировал поток WebView на всё время
+         * запроса (до 25 секунд на чтение). На плохой связи это выглядело как
+         * «приложение зависло и ничего не открывается»: пока портал не ответит,
+         * интерфейс не реагирует даже на нажатия. Теперь JS получает ответ
+         * через window.BusBusHttp.onResponse и остаётся живым.
+         */
+        @android.webkit.JavascriptInterface
+        public void httpGetAsync(final String url, final String requestId) {
+            new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    final String payload = fetchUrl(url);
+                    if (webView == null) return;
+                    runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (webView == null) return;
+                            webView.evaluateJavascript(
+                                    "window.BusBusHttp&&BusBusHttp.onResponse("
+                                            + jsString(requestId) + "," + jsString(payload) + ")", null);
+                        }
+                    });
                 }
-                conn = (HttpURLConnection) new URL(url).openConnection();
-                conn.setRequestMethod("GET");
-                conn.setConnectTimeout(15000);
-                conn.setReadTimeout(25000);
-                conn.setInstanceFollowRedirects(true);
-                conn.setRequestProperty("Accept", "application/json, text/html, */*");
-                conn.setRequestProperty("Accept-Charset", "utf-8");
-                conn.setRequestProperty("User-Agent",
-                        "Mozilla/5.0 (Linux; Android " + Build.VERSION.RELEASE + ") BusBus/"
-                                + BuildConfig.VERSION_NAME);
-                int code = conn.getResponseCode();
-                InputStream stream = code >= 400 ? conn.getErrorStream() : conn.getInputStream();
-                String text = readAll(stream);
-                StringBuilder headers = new StringBuilder("{");
-                String ct = conn.getContentType();
-                if (ct != null) headers.append("\"content-type\":").append(JSONObject.quote(ct));
-                headers.append("}");
-                return "{\"status\":" + code + ",\"text\":" + JSONObject.quote(text)
-                        + ",\"headers\":" + headers + "}";
-            } catch (Exception e) {
-                return errorEnvelope(e.getClass().getSimpleName() + ": " + String.valueOf(e.getMessage()));
-            } finally {
-                if (conn != null) conn.disconnect();
-            }
+            }, "busbus-http").start();
         }
 
         /** Версия приложения — веб-ядру нужно сравнить её с последним релизом. */
@@ -272,10 +280,45 @@ public class MainActivity extends AppCompatActivity {
         public void downloadAndInstall(String url) {
             installUpdateFrom(url);
         }
+    }
 
-        private String errorEnvelope(String message) {
-            return "{\"status\":0,\"text\":\"\",\"headers\":{},\"error\":" + JSONObject.quote(message) + "}";
+    /** Один GET-запрос к порталу: общий код для sync- и async-моста. */
+    private String fetchUrl(String url) {
+        HttpURLConnection conn = null;
+        try {
+            if (url == null || !(url.startsWith("https://") || url.startsWith("http://"))) {
+                return errorEnvelope("bad url");
+            }
+            conn = (HttpURLConnection) new URL(url).openConnection();
+            conn.setRequestMethod("GET");
+            // Короче прежних 15/25 с: если сеть мертва, лучше честно сказать
+            // «нет связи», чем держать запрос почти минуту.
+            conn.setConnectTimeout(8000);
+            conn.setReadTimeout(15000);
+            conn.setInstanceFollowRedirects(true);
+            conn.setRequestProperty("Accept", "application/json, text/html, */*");
+            conn.setRequestProperty("Accept-Charset", "utf-8");
+            conn.setRequestProperty("User-Agent",
+                    "Mozilla/5.0 (Linux; Android " + Build.VERSION.RELEASE + ") BusBus/"
+                            + BuildConfig.VERSION_NAME);
+            int code = conn.getResponseCode();
+            InputStream stream = code >= 400 ? conn.getErrorStream() : conn.getInputStream();
+            String text = readAll(stream);
+            StringBuilder headers = new StringBuilder("{");
+            String ct = conn.getContentType();
+            if (ct != null) headers.append("\"content-type\":").append(JSONObject.quote(ct));
+            headers.append("}");
+            return "{\"status\":" + code + ",\"text\":" + JSONObject.quote(text)
+                    + ",\"headers\":" + headers + "}";
+        } catch (Exception e) {
+            return errorEnvelope(e.getClass().getSimpleName() + ": " + String.valueOf(e.getMessage()));
+        } finally {
+            if (conn != null) conn.disconnect();
         }
+    }
+
+    private static String errorEnvelope(String message) {
+        return "{\"status\":0,\"text\":\"\",\"headers\":{},\"error\":" + JSONObject.quote(message) + "}";
     }
 
     /**
@@ -334,7 +377,12 @@ public class MainActivity extends AppCompatActivity {
          */
         @android.webkit.JavascriptInterface
         public String widgets() {
-            return BusbusWidgetProvider.widgetsList(MainActivity.this);
+            try {
+                return BusbusWidgetProvider.widgetsList(MainActivity.this);
+            } catch (Exception e) {
+                // Список плашек — вспомогательный: без него настройка не должна падать.
+                return "[]";
+            }
         }
 
         /**

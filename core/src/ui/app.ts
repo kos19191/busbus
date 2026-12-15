@@ -351,6 +351,7 @@ export class BusApp {
       if (screen === 'widget') {
         this.tab = 'settings';
         this.view = 'widget';
+        this.widgetPlacedCache = null;
         this.board = null;
         this.picker = null;
         this.renderTabbar();
@@ -894,33 +895,85 @@ export class BusApp {
    */
   renderSheet(): void {
     if (!this.refs) return;
+    // Один сбойный экран не должен оставлять пустое место: если отрисовка
+    // упала, показываем понятную карточку с выходом на главную, а не пустоту.
+    try {
+      this.paintSheet();
+    } catch (e) {
+      this.renderSheetError(e);
+    }
+  }
+
+  /** Выход из состояния «ничего не открывается»: карточка вместо пустоты. */
+  private renderSheetError(err: unknown): void {
+    if (!this.refs) return;
+    const message = err instanceof Error ? err.message : String(err);
+    if (typeof console !== 'undefined') console.error('[busbus] экран не отрисовался:', err);
+    clear(this.refs.sheet);
+    this.refs.sheet.append(
+      h(
+        'div',
+        { class: 'card' },
+        h('div', { class: 'row__title' }, 'Экран не открылся'),
+        h(
+          'div',
+          { class: 'card__hint', style: { marginTop: '4px' } },
+          'Приложение работает, данные не потеряны. Вернитесь на главную — обычно этого достаточно.',
+        ),
+        h('div', { class: 'card__hint', style: { marginTop: '6px', color: 'var(--muted-2)' } }, message),
+        h(
+          'button',
+          {
+            class: 'btn btn--block',
+            type: 'button',
+            style: { marginTop: '12px' },
+            onClick: () => {
+              this.tab = 'routes';
+              this.view = 'list';
+              this.board = null;
+              this.picker = null;
+              this.widgetEdit = 'route';
+              this.renderTabbar();
+              this.renderTopbar();
+              this.renderSheet();
+            },
+          },
+          'На главную',
+        ),
+      ),
+    );
+  }
+
+  private paintSheet(): void {
+    const sheet = this.refs?.sheet;
+    if (!sheet) return;
     // Прокрутку возвращаем только при обновлении того же экрана. При переходе
     // (список → маршрут, маршрут → машина) новый экран начинается сверху.
     const key = this.screenKey();
     const sameScreen = key === this.sheetKey;
     this.sheetKey = key;
     const scroll = sameScreen ? this.captureScroll() : { top: 0, kind: 0 };
-    clear(this.refs.sheet);
+    clear(sheet);
     // «Виджет» открывается из настроек, но рисуется как отдельный экран.
     if (this.view === 'widget') {
-      this.refs.sheet.append(...this.renderWidgetPanel());
+      sheet.append(...this.renderWidgetPanel());
       if (sameScreen) this.restoreScroll(scroll);
       return;
     }
     switch (this.tab) {
       case 'routes':
-        if (this.view === 'vehicle') this.refs.sheet.append(...this.renderVehiclePanel());
-        else if (this.view === 'plan') this.refs.sheet.append(...this.renderPlanPanel());
-        else this.refs.sheet.append(...(this.view === 'route' ? this.renderRoutePanel() : this.renderRoutesPanel()));
+        if (this.view === 'vehicle') sheet.append(...this.renderVehiclePanel());
+        else if (this.view === 'plan') sheet.append(...this.renderPlanPanel());
+        else sheet.append(...(this.view === 'route' ? this.renderRoutePanel() : this.renderRoutesPanel()));
         break;
       case 'plan':
-        this.refs.sheet.append(...this.renderPlanPanel());
+        sheet.append(...this.renderPlanPanel());
         break;
       case 'stops':
-        this.refs.sheet.append(...(this.board ? this.renderBoardPanel() : this.renderStopsPanel()));
+        sheet.append(...(this.board ? this.renderBoardPanel() : this.renderStopsPanel()));
         break;
       case 'settings':
-        this.refs.sheet.append(...this.renderSettingsPanel());
+        sheet.append(...this.renderSettingsPanel());
         break;
     }
     if (sameScreen) this.restoreScroll(scroll);
@@ -1959,8 +2012,25 @@ export class BusApp {
   /** Последняя сохранённая настройка — показываем её прямо на экране. */
   private widgetSaved: string | null = null;
 
+  /**
+   * Список плашек кэшируется.
+   *
+   * Экран виджета перерисовывается на каждый ввод в поиске остановки, а
+   * запрос списка — это обращение к системному AppWidgetManager. Дёргать его
+   * на каждую букву незачем: кэш сбрасывается при входе на экран и после
+   * сохранения настройки.
+   */
+  private widgetPlacedCache: WidgetPlaced[] | null = null;
+
   /** Плашки, которые уже лежат на столе: id, размер и их остановки. */
   private placedWidgets(): WidgetPlaced[] {
+    if (this.widgetPlacedCache) return this.widgetPlacedCache;
+    const list = this.readPlacedWidgets();
+    this.widgetPlacedCache = list;
+    return list;
+  }
+
+  private readPlacedWidgets(): WidgetPlaced[] {
     const bridge = (window as unknown as { BusBusWidget?: { widgets?: () => string } }).BusBusWidget;
     try {
       const raw = bridge?.widgets?.();
@@ -2073,6 +2143,7 @@ export class BusApp {
       } catch {
         /* приватный режим — не критично */
       }
+      this.widgetPlacedCache = null;
       if (this.widgetTarget > 0) {
         // Плашка уже на столе — добавлять вторую не нужно, только переписать её.
         this.toast('Плашка обновлена');
@@ -2806,6 +2877,8 @@ export class BusApp {
           type: 'button',
           onClick: () => {
             this.view = 'widget';
+            // Плашки могли добавить или убрать мимо приложения — читаем заново.
+            this.widgetPlacedCache = null;
             this.renderTopbar();
             this.renderSheet();
             this.pushScreen();

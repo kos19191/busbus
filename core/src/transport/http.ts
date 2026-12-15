@@ -65,6 +65,8 @@ export function isNativeHttp(): boolean {
  */
 interface AndroidBridge {
   httpGet?: (url: string) => string;
+  /** Асинхронный запрос: сеть в отдельном потоке, ответ — в BusBusHttp.onResponse. */
+  httpGetAsync?: (url: string, requestId: string) => void;
   /** Список ближайших остановок (есть в нативной части, использует локальный каталог) */
   nearbyStops?: (lat: number, lon: number, limit: number) => string;
   /** Версия установленного APK, например 1.3.8 */
@@ -86,21 +88,83 @@ export type BridgeFeature = 'http' | 'nearby';
 export function hasBridgeFeature(feature: BridgeFeature): boolean {
   const bridge = (globalThis as unknown as { BusBusAndroid?: AndroidBridge }).BusBusAndroid;
   if (!bridge) return false;
-  if (feature === 'http') return typeof bridge.httpGet === 'function';
+  if (feature === 'http') {
+    return typeof bridge.httpGet === 'function' || typeof bridge.httpGetAsync === 'function';
+  }
   return typeof bridge.nearbyStops === 'function';
+}
+
+type Envelope = { status: number; text: string; headers?: Record<string, string>; error?: string };
+
+/** Разобрать конверт нативного моста. */
+function parseEnvelope(raw: string): HttpResponse {
+  const envelope = JSON.parse(raw) as Envelope;
+  if (envelope.error) throw new Error(envelope.error);
+  return { status: envelope.status, text: envelope.text ?? '', headers: envelope.headers ?? {} };
+}
+
+/**
+ * Асинхронный мост Android.
+ *
+ * Раньше запрос шёл синхронным вызовом из JS: пока сеть отвечала (или не
+ * отвечала до таймаута), поток WebView был занят, и приложение выглядело
+ * зависшим — не открывались экраны, не работали кнопки. Теперь запрос уходит
+ * в отдельный поток нативной части, а ответ приходит в BusBusHttp.onResponse.
+ */
+function installAsyncBridge(bridge: AndroidBridge): void {
+  const pending = new Map<string, { resolve: (r: HttpResponse) => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout> }>();
+  let seq = 0;
+  (globalThis as unknown as { BusBusHttp?: { onResponse: (id: string, payload: string) => void } }).BusBusHttp = {
+    onResponse(id: string, payload: string) {
+      const item = pending.get(id);
+      if (!item) return;
+      pending.delete(id);
+      clearTimeout(item.timer);
+      try {
+        item.resolve(parseEnvelope(payload));
+      } catch (e) {
+        item.reject(e instanceof Error ? e : new Error(String(e)));
+      }
+    },
+  };
+  setNativeHttpImpl(
+    (req) =>
+      new Promise<HttpResponse>((resolve, reject) => {
+        const call = bridge.httpGetAsync;
+        if (typeof call !== 'function') {
+          reject(new Error('мост не умеет асинхронные запросы'));
+          return;
+        }
+        // Свой таймаут: если нативная часть почему-то не ответит, экран не
+        // повиснет навсегда — покажем «нет связи».
+        const id = `h${++seq}`;
+        const timer = setTimeout(() => {
+          pending.delete(id);
+          reject(new Error('нет ответа за ' + Math.round((req.timeoutMs ?? 20000) / 1000) + ' с'));
+        }, req.timeoutMs ?? 20000);
+        pending.set(id, { resolve, reject, timer });
+        try {
+          call(req.url, id);
+        } catch (e) {
+          pending.delete(id);
+          clearTimeout(timer);
+          reject(e instanceof Error ? e : new Error(String(e)));
+        }
+      }),
+  );
 }
 
 export function installAndroidBridge(): boolean {
   const bridge = (globalThis as unknown as { BusBusAndroid?: AndroidBridge }).BusBusAndroid;
-  if (!bridge || typeof bridge.httpGet !== 'function') return false;
+  if (!bridge) return false;
   // Важно: именно setNativeHttpImpl, иначе isNativeHttp() остаётся false и
   // приложение в APK выбирает снапшот вместо прямого портала — данные «залипают».
-  setNativeHttpImpl(async (req) => {
-    const raw = bridge.httpGet!(req.url);
-    const envelope = JSON.parse(raw) as { status: number; text: string; headers?: Record<string, string>; error?: string };
-    if (envelope.error) throw new Error(envelope.error);
-    return { status: envelope.status, text: envelope.text ?? '', headers: envelope.headers ?? {} };
-  });
+  if (typeof bridge.httpGetAsync === 'function') {
+    installAsyncBridge(bridge);
+    return true;
+  }
+  if (typeof bridge.httpGet !== 'function') return false;
+  setNativeHttpImpl(async (req) => parseEnvelope(bridge.httpGet!(req.url)));
   return true;
 }
 

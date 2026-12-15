@@ -70,7 +70,8 @@ public class BusbusWidgetProvider extends AppWidgetProvider {
     private static final String WEATHER =
             "https://api.open-meteo.com/v1/forecast?latitude=56.0106&longitude=92.8526"
                     + "&current=temperature_2m,weather_code&timezone=Asia/Krasnoyarsk";
-    private static final int TIMEOUT_MS = 15000;
+    /** Таймаут запроса к порталу: дольше ждать смысла нет, лучше «нет связи». */
+    private static final int TIMEOUT_MS = 8000;
     /** Погода меняется медленно: чаще, чем раз в полчаса, за ней не ходим. */
     private static final long WEATHER_TTL_MS = 30 * 60 * 1000L;
 
@@ -126,6 +127,16 @@ public class BusbusWidgetProvider extends AppWidgetProvider {
     /** Когда виджет последний раз ходил за прогнозом: чтобы не частить. */
     private static long lastRefreshAt = 0L;
 
+    /**
+     * Идёт ли уже обновление.
+     *
+     * Виджет обновляют сразу несколько поводов: система, кнопка ⟳, открытие
+     * приложения, смена настройки. На медленной сети каждый запрос живёт до
+     * таймаута, и без этого флага задания копились очередью — плашка часами
+     * висела на «обновляю…». Теперь в полёте всегда только один проход.
+     */
+    private static boolean refreshing = false;
+
     /** Какой это вид плашки — переопределяют наследники (компактный/подробный). */
     int variant() {
         return VARIANT_NORMAL;
@@ -133,7 +144,11 @@ public class BusbusWidgetProvider extends AppWidgetProvider {
 
     @Override
     public void onUpdate(Context context, AppWidgetManager manager, int[] ids) {
-        refreshAll(context);
+        try {
+            refreshAll(context);
+        } catch (Exception ignored) {
+            // виджет — не повод показывать пользователю падение приложения
+        }
     }
 
     @Override
@@ -148,7 +163,11 @@ public class BusbusWidgetProvider extends AppWidgetProvider {
         super.onReceive(context, intent);
         String action = intent == null ? null : intent.getAction();
         if (ACTION_REFRESH.equals(action) || ACTION_CONFIGURED.equals(action)) {
-            refreshAll(context);
+            try {
+                refreshAll(context);
+            } catch (Exception ignored) {
+                // кнопка ⟳ не должна ронять приёмник
+            }
         }
     }
 
@@ -359,8 +378,23 @@ public class BusbusWidgetProvider extends AppWidgetProvider {
      * фоне и возврат в UI» он остаётся самым коротким решением без лишних
      * зависимостей — поэтому предупреждение гасим здесь.
      */
-    @SuppressWarnings("deprecation")
     static void refreshAll(Context context) {
+        // Страховка: если флаг почему-то остался поднятым, через минуту
+        // обновление всё равно пройдёт.
+        if (refreshing && System.currentTimeMillis() - lastRefreshAt < 60000L) return;
+        refreshing = true;
+        try {
+            refreshOnce(context);
+        } catch (Exception e) {
+            // Сбой обновления не должен ронять приёмник: плашка останется с
+            // прошлыми данными и обновится в следующий раз.
+            refreshing = false;
+        }
+    }
+
+    /** Один проход обновления: собирает плашки и запускает запросы. */
+    @SuppressWarnings("deprecation")
+    private static void refreshOnce(Context context) {
         final Context app = context.getApplicationContext();
         lastRefreshAt = System.currentTimeMillis();
         final AppWidgetManager manager = AppWidgetManager.getInstance(app);
@@ -390,7 +424,10 @@ public class BusbusWidgetProvider extends AppWidgetProvider {
                 job.variants.add(variant);
             }
         }
-        if (jobs.isEmpty()) return;
+        if (jobs.isEmpty()) {
+            refreshing = false;
+            return;
+        }
 
         boolean anyReady = false;
         for (Job job : jobs) {
@@ -402,7 +439,10 @@ public class BusbusWidgetProvider extends AppWidgetProvider {
                 renderEmpty(app, manager, job.ids.get(i), job.variants.get(i), job.cfg);
             }
         }
-        if (!anyReady) return;
+        if (!anyReady) {
+            refreshing = false;
+            return;
+        }
         for (Job job : jobs) {
             if (!job.cfg.ready()) continue;
             for (int i = 0; i < job.ids.size(); i++) {
@@ -438,17 +478,37 @@ public class BusbusWidgetProvider extends AppWidgetProvider {
 
             @Override
             protected void onPostExecute(List<Arrival> results) {
-                for (int i = 0; i < jobs.size() && i < results.size(); i++) {
-                    final Arrival data = results.get(i);
-                    if (data == null) continue;
-                    final Job job = jobs.get(i);
-                    for (int k = 0; k < job.ids.size(); k++) {
-                        render(app, manager, job.ids.get(k), job.variants.get(k), data, job.cfg);
+                try {
+                    for (int i = 0; i < jobs.size() && i < results.size(); i++) {
+                        final Arrival data = results.get(i);
+                        if (data == null) continue;
+                        final Job job = jobs.get(i);
+                        for (int k = 0; k < job.ids.size(); k++) {
+                            safeRender(app, manager, job.ids.get(k), job.variants.get(k), data, job.cfg);
+                        }
                     }
+                } finally {
+                    // Флаг снимаем всегда: иначе одна неудача заблокирует
+                    // обновления до перезапуска.
+                    refreshing = false;
                 }
             }
         }
-        new Fetch().execute();
+        try {
+            new Fetch().execute();
+        } catch (Exception e) {
+            refreshing = false;
+        }
+    }
+
+    /** Перерисовать плашку; сбой одной не мешает остальным. */
+    private static void safeRender(Context context, AppWidgetManager manager, int id, int variant,
+                                   Arrival arrival, Config cfg) {
+        try {
+            render(context, manager, id, variant, arrival, cfg);
+        } catch (Exception ignored) {
+            // лаунчер мог убрать плашку между запросом и отрисовкой
+        }
     }
 
     /** Одна остановка и плашки, которые её показывают. */
