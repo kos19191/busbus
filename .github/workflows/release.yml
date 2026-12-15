@@ -39,12 +39,29 @@ jobs:
           (cd web && npm ci --no-audit --no-fund && npm run build:android)
 
       - name: Build APKs
+        id: apkbuild
+        continue-on-error: true
         working-directory: apk
         run: |
-          gradle --no-daemon assembleRelease assembleDebug --stacktrace
+          set -o pipefail
+          gradle --no-daemon assembleRelease assembleDebug --stacktrace 2>&1 | tee /tmp/apk.log
           mkdir -p ../ci/apk
+          ls -la app/build/outputs/apk/release app/build/outputs/apk/debug | tee -a /tmp/apk.log
           cp app/build/outputs/apk/release/app-release.apk ../ci/apk/busbus.apk
           cp app/build/outputs/apk/debug/app-debug.apk ../ci/apk/busbus-debug.apk
+
+      - name: Publish build log on failure
+        if: steps.apkbuild.outcome != 'success'
+        run: |
+          set -e
+          git config user.name "Arena Agent"
+          git config user.email "agent@arena.ai"
+          mkdir -p ci/check
+          cp /tmp/apk.log ci/check/last.log
+          git add -f ci/check/last.log
+          git commit -m "ci: лог сборки APK $(date -u +%F-%H%M)" || true
+          git push origin HEAD:refs/heads/ci/logs --force
+          exit 1
 
       # Подпись: если в секретах есть keystore — подписываем им, иначе остаётся debug-ключ
       - name: Sign with keystore (if secrets are set)
