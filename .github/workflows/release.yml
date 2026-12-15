@@ -50,6 +50,8 @@ jobs:
           cp app/build/outputs/apk/release/app-release.apk ../ci/apk/busbus.apk
           cp app/build/outputs/apk/debug/app-debug.apk ../ci/apk/busbus-debug.apk
 
+      # Журнал джобы в Actions снаружи не прочитать, поэтому при падении
+      # сборки кладём его в ветку ci/logs — оттуда он открывается через API.
       - name: Publish build log on failure
         if: steps.apkbuild.outcome != 'success'
         run: |
