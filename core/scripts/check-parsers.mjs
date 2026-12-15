@@ -524,6 +524,48 @@ const spent = Date.now() - t0;
 ok(spent < 900, 'табло отдаёт то, что успело прийти, не дожидаясь всех', `${spent} мс, прибытий ${partial.entries.length}`);
 setHttpImpl(async () => ({ status: 200, text: krkSampleText, headers: {} }));
 
+
+// --- табло остановки: понятно, в какую сторону едет машина ---
+// Раньше строка табло показывала только конечную («→ ЛДК»), и по ней нельзя
+// было понять, на какую сторону улицы идти. Теперь есть следующая остановка.
+const boardPayload = {
+  forecast: '12:00',
+  directions: {
+    A: { first: 'ЛДК', last: 'мкрн. Солнечный (конечная)' },
+    B: { first: 'мкрн. Солнечный (конечная)', last: 'ЛДК' },
+  },
+  ts_line: {
+    A: [
+      { obj: 'stop', st_title: 'ЛДК', st_arrive: '11:58' },
+      { obj: 'stop', st_title: 'Дворец труда', st_arrive: '12:02' },
+      { obj: 'stop', st_title: 'Красная площадь', st_arrive: '12:05' },
+      { obj: 'stop', st_title: 'мкрн. Солнечный (конечная)', st_arrive: '12:20' },
+    ],
+    B: [
+      { obj: 'stop', st_title: 'мкрн. Солнечный (конечная)', st_arrive: '11:59' },
+      { obj: 'stop', st_title: 'Красная площадь', st_arrive: '12:10' },
+      { obj: 'stop', st_title: 'Дворец труда', st_arrive: '12:13' },
+      { obj: 'stop', st_title: 'ЛДК', st_arrive: '12:17' },
+    ],
+  },
+};
+setHttpImpl(async () => ({ status: 200, text: JSON.stringify(boardPayload), headers: {} }));
+const boardP2 = new KrskProvider();
+const board = await boardP2.stopBoard({ id: 'stop:Дворец труда', name: 'Дворец труда' });
+const sides = new Map(board.entries.map((e) => [e.dir, e]));
+ok(board.entries.length >= 2, 'табло «Дворец труда» собирает прибытия', String(board.entries.length));
+ok(!!sides.get('A')?.nextStop && !!sides.get('B')?.nextStop, 'у прибытия есть следующая остановка');
+ok(sides.get('A')?.nextStop !== sides.get('B')?.nextStop, 'стороны различаются следующей остановкой',
+  `${sides.get('A')?.nextStop} / ${sides.get('B')?.nextStop}`);
+ok(sides.get('A')?.nextStop === 'Красная площадь', 'следующая остановка — соседняя по порядку', String(sides.get('A')?.nextStop));
+ok(sides.get('A')?.direction === 'мкрн. Солнечный (конечная)', 'конечная направления подписана', String(sides.get('A')?.direction));
+// последняя остановка направления не имеет «следующей» — и это нормально
+setHttpImpl(async () => ({ status: 200, text: JSON.stringify(boardPayload), headers: {} }));
+const lastP = new KrskProvider();
+const lastBoard = await lastP.stopBoard({ id: 'stop:ЛДК', name: 'ЛДК' });
+ok(lastBoard.entries.every((e) => e.dir !== 'B' || !e.nextStop), 'на конечной «следующей» нет, а не пустая строка');
+setHttpImpl(async () => ({ status: 200, text: krkSampleText, headers: {} }));
+
 rmSync(work, { recursive: true, force: true });
 console.log(failures ? `\nПРОВАЛЕНО проверок: ${failures}` : '\nВсе проверки парсера пройдены');
 process.exit(failures ? 1 : 0);

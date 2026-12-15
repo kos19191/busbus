@@ -155,18 +155,25 @@ export class SnapshotProvider implements TransitProvider {
       // среза нет — считаем табло по остановкам маршрутов из того же среза
       const entries = [];
       for (const rs of data.routes) {
-        for (const [dir, list] of Object.entries(rs.directions)) {
-          const hit = list.find((s) => s.name === stop.name);
+        for (const [dirKey, list] of Object.entries(rs.directions)) {
+          const dir: 'A' | 'B' = dirKey === 'B' ? 'B' : 'A';
+          const idx = list.findIndex((s) => s.name === stop.name);
+          const hit = idx >= 0 ? list[idx] : undefined;
           if (!hit?.eta?.minutes) continue;
           const route = krkAllRoutes().find((r) => r.id === rs.routeId);
           if (!route) continue;
+          // Следующая остановка — чтобы было видно, в какую сторону поедет машина
+          const next = list[idx + 1]?.name;
           entries.push({
             routeId: route.id,
             routeNumber: route.number,
             kind: route.kind,
             minutes: hit.eta.minutes,
             time: hit.eta.time,
-            direction: dir,
+            dir,
+            // Конечная этого направления — последняя остановка в списке
+            direction: list[list.length - 1]?.name,
+            nextStop: next,
           });
         }
       }

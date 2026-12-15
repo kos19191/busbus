@@ -509,17 +509,26 @@ export class KrskProvider implements TransitProvider {
         const route = chunk[k];
         if (res.status !== 'fulfilled') return;
         const parsed = res.value;
-        for (const [dir, list] of Object.entries(parsed.stops)) {
-          for (const s of list) {
+        for (const [dirKey, list] of Object.entries(parsed.stops)) {
+          const dir: 'A' | 'B' = dirKey === 'B' ? 'B' : 'A';
+          for (let si = 0; si < list.length; si++) {
+            const s = list[si];
             if (!sameStop(s)) continue;
             if (s.eta?.minutes === undefined) continue;
+            // Следующая остановка — соседняя в этом же направлении: именно она
+            // говорит пассажиру, в какую сторону поедет машина. Порядок берём
+            // из живого списка: подмешивать каталог нельзя — у конечной соседа
+            // нет, и подстановка сделала бы вид, что путь продолжается.
+            const next = list[si + 1]?.name;
             entries.push({
               routeId: route.id,
               routeNumber: route.number,
               kind: route.kind,
               minutes: s.eta.minutes,
               time: s.eta.time,
-              direction: dir === 'A' ? parsed.directions.A?.last : parsed.directions.B?.last,
+              dir,
+              direction: parsed.directions[dir]?.last,
+              nextStop: next,
             });
             break;
           }

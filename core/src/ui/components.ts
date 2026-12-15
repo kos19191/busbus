@@ -317,7 +317,19 @@ export function stopBoardView(board: StopBoard, onRoute?: (routeId: string) => v
           onClick: () => onRoute?.(e.routeId),
         },
         h('div', { class: 'eta-line__num', style: { color: KIND_COLOR[e.kind] } }, e.routeNumber),
-        h('div', { class: 'eta-line__stop' }, e.direction ? `→ ${e.direction}` : KIND_LABEL[e.kind]),
+        h(
+          'div',
+          { class: 'eta-line__stop' },
+          // Раньше здесь была одна подпись «→ ЛДК»: это конечная, и по ней
+          // нельзя понять, на какую сторону улицы идти. Теперь пишем словами,
+          // куда едет машина, и добавляем следующую остановку.
+          e.direction
+            ? h('div', { class: 'eta-line__toward' }, `в сторону ${e.direction}`)
+            : h('div', { class: 'eta-line__toward' }, KIND_LABEL[e.kind]),
+          e.nextStop
+            ? h('div', { class: 'eta-line__next' }, `следующая — ${e.nextStop}`)
+            : null,
+        ),
         h('div', { class: 'eta-line__time' }, e.timetable ? 'по расписанию' : e.minutes <= 0 ? 'сейчас' : formatEta(e.minutes)),
       ),
     ),
