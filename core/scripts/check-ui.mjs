@@ -63,6 +63,17 @@ const app = new BusApp({ platform: 'web', version: 'test' });
 app.mount(rootEl);
 
 const wait = (ms = 60) => new Promise((r) => setTimeout(r, ms));
+// Список остановок подгружается асинхронно: на медленном раннере 60 мс мало,
+// поэтому проверки ждут появления элемента, а не «спят» фиксированно.
+const waitFor = async (fn, timeout = 3000) => {
+  const until = Date.now() + timeout;
+  while (Date.now() < until) {
+    const value = fn();
+    if (value) return value;
+    await wait(50);
+  }
+  return null;
+};
 await wait(400);
 
 const $ = (sel) => rootEl.querySelector(sel);
@@ -109,8 +120,9 @@ await wait();
 ok(!!$('.picker__search input'), 'открылся выбор остановки');
 typeSearch('Дом ученых');
 await wait();
-ok(!!firstRow() && firstRow().textContent.includes('Дом ученых'), 'поиск нашёл остановку', firstRow()?.textContent?.slice(0, 40));
-firstRow().click();
+const rowFrom = await waitFor(() => firstRow() && firstRow().textContent.includes('Дом ученых') ? firstRow() : null);
+ok(!!rowFrom, 'поиск нашёл остановку', firstRow()?.textContent?.slice(0, 40));
+rowFrom.click();
 await wait();
 ok(text().includes('Дом ученых'), '«Откуда» выбрано');
 
@@ -118,8 +130,9 @@ $$('.plan-field__value')[1].click();
 await wait();
 typeSearch('Восточный');
 await wait();
-ok(!!firstRow() && firstRow().textContent.includes('Восточный'), 'поиск нашёл вторую остановку', firstRow()?.textContent?.slice(0, 40));
-firstRow().click();
+const rowTo = await waitFor(() => firstRow() && firstRow().textContent.includes('Восточный') ? firstRow() : null);
+ok(!!rowTo, 'поиск нашёл вторую остановку', firstRow()?.textContent?.slice(0, 40));
+rowTo.click();
 await wait();
 ok(text().includes('Без пересадок'), 'есть группа «Без пересадок»');
 ok(!!$('.plan-card'), 'варианты поездки отрисованы');
@@ -137,8 +150,8 @@ ok(text().includes('Виджет на рабочем столе'), 'экран �
 $$('.plan-field__value')[0].click();
 await wait();
 typeSearch('Сопка');
-await wait();
-firstRow().click();
+const rowWidget = await waitFor(() => firstRow());
+rowWidget.click();
 await wait();
 ok(text().includes('Направление') || text().includes('Маршрут'), 'после выбора остановки появились направление и маршрут');
 const routeChips = $$('.chip-row .chip').filter((c) => !c.textContent.startsWith('к «'));
@@ -155,8 +168,8 @@ stopsTab.click();
 await wait();
 ok($('.searchbar__input').placeholder.includes('остановк'), 'на вкладке остановок поиск по названию', $('.searchbar__input').placeholder);
 ok($('.searchbar__input').value === '', 'запрос не переезжает между вкладками');
-ok(!!$('.row__star'), 'у остановок есть звёздочка в избранное');
-const star = $('.row__star');
+const star = await waitFor(() => $('.row__star'));
+ok(!!star, 'у остановок есть звёздочка в избранное');
 star.click();
 await wait();
 ok(app.store.get().starredStops.length === 1, 'звёздочка добавляет остановку в избранное', String(app.store.get().starredStops.length));

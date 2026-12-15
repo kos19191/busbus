@@ -38,7 +38,9 @@ jobs:
         id: checks
         continue-on-error: true
         working-directory: core
-        run: npm run check 2>&1 | tee /tmp/check.log
+        run: |
+          set -o pipefail
+          npm run check 2>&1 | tee /tmp/check.log
 
       # Логи проверок кладём в ветку ci/logs: журнал джобы в Actions нельзя
       # прочитать извне, а разбираться с упавшим тестом как-то надо.
