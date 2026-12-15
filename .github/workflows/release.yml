@@ -119,7 +119,7 @@ jobs:
           gh release view "$TAG" >/dev/null 2>&1 && gh release delete "$TAG" --yes --cleanup-tag=false || true
           cp ci/apk/busbus.apk "ci/apk/busbus-$VER.apk"
           gh release create "$TAG" "ci/apk/busbus-$VER.apk" \
-            --title "BusBus $VER" \
+            --title "KrasBus $VER" \
             --notes-file .github/release-notes.md \
             --verify-tag
           gh release view "$TAG" --json assets --jq '.assets[] | "\(.name) \(.size) байт"'
