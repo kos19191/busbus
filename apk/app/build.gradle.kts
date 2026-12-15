@@ -26,15 +26,23 @@ android {
 
     signingConfigs {
         create("release") {
-            val storePath = System.getenv("BUSBUS_KEYSTORE") ?: ""
-            val storePassword = System.getenv("BUSBUS_KEYSTORE_PASSWORD") ?: ""
-            val keyAlias = System.getenv("BUSBUS_KEY_ALIAS") ?: ""
-            val keyPassword = System.getenv("BUSBUS_KEY_PASSWORD") ?: ""
-            if (storePath.isNotBlank() && file(storePath).exists()) {
-                storeFile = file(storePath)
-                this.storePassword = storePassword
-                this.keyAlias = keyAlias
-                this.keyPassword = keyPassword
+            // Постоянный ключ подписи лежит в репозитории
+            // (apk/keystore/busbus-release.p12). Раньше релиз подписывался
+            // debug-ключом раннера, а он у каждого прогона CI новый — поэтому
+            // обновление «поверх» падало с конфликтом пакетов. Теперь все
+            // сборки подписаны одинаково, и APK ставится поверх старой версии.
+            // Переменные окружения позволяют подставить свой ключ, не меняя код.
+            val envStore = System.getenv("BUSBUS_KEYSTORE")
+            val store = if (!envStore.isNullOrBlank()) file(envStore)
+                        else rootProject.file("keystore/busbus-release.p12")
+            if (store.exists()) {
+                storeFile = store
+                val pass = System.getenv("BUSBUS_KEYSTORE_PASSWORD") ?: "busbus-release-2026"
+                storePassword = pass
+                keyAlias = System.getenv("BUSBUS_KEY_ALIAS") ?: "busbus"
+                keyPassword = System.getenv("BUSBUS_KEY_PASSWORD") ?: pass
+            } else {
+                logger.lifecycle("Ключ подписи не найден: release будет подписан debug-ключом раннера")
             }
         }
     }

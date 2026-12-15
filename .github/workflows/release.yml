@@ -65,24 +65,21 @@ jobs:
           git push origin HEAD:refs/heads/ci/logs --force
           exit 1
 
-      # Подпись: если в секретах есть keystore — подписываем им, иначе остаётся debug-ключ
-      - name: Sign with keystore (if secrets are set)
-        continue-on-error: true
-        env:
-          KEYSTORE_B64: ${{ secrets.BUSBUS_KEYSTORE_B64 }}
-          KS_PASS: ${{ secrets.BUSBUS_KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.BUSBUS_KEY_ALIAS }}
-          KEY_PASS: ${{ secrets.BUSBUS_KEY_PASSWORD }}
+      # Подпись: release собирается с постоянным ключом из apk/keystore
+      # (см. build.gradle.kts). Здесь проверяем, что APK подписан именно им:
+      # debug-ключ раннера у каждого прогона новый, и обновление «поверх»
+      # падало бы с конфликтом пакетов.
+      - name: Verify release signature
         run: |
           set -e
-          [ -n "$KEYSTORE_B64" ] || { echo "keystore не задан — оставляем debug-подпись"; exit 0; }
-          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/ks.jks"
           BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
-          "$BT/zipalign" -f -p 4 ci/apk/busbus.apk "$RUNNER_TEMP/aligned.apk"
-          "$BT/apksigner" sign --ks "$RUNNER_TEMP/ks.jks" --ks-pass "pass:$KS_PASS" \
-            --key-pass "pass:$KEY_PASS" --ks-key-alias "$KEY_ALIAS" \
-            --out ci/apk/busbus.apk "$RUNNER_TEMP/aligned.apk"
-          "$BT/apksigner" verify --print-certs ci/apk/busbus.apk
+          "$BT/apksigner" verify --print-certs ci/apk/busbus.apk | tee /tmp/certs.txt
+          ACTUAL=$(grep -i "certificate SHA-256 digest" /tmp/certs.txt | head -1 | awk '{print $NF}' | tr -d ':' | tr 'A-Z' 'a-z')
+          echo "отпечаток: $ACTUAL"
+          if [ "$ACTUAL" != "e0b53635e327b508397fa345c00c85cf2407f228b1270ad9ed987d2fdd7d4be4" ]; then
+            echo "::error::APK подписан не постоянным ключом BusBus — обновление поверх не установится"
+            exit 1
+          fi
 
       - name: Verify APKs
         run: |

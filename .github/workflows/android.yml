@@ -45,50 +45,40 @@ jobs:
         working-directory: apk
         run: gradle --no-daemon assembleRelease --stacktrace
 
-      # Подпись: если в секретах репозитория лежит keystore — подписываем им,
-      # иначе release остаётся на debug-ключе (Android его устанавливает, но это
-      # не «магазинная» подпись — см. README).
-      - name: Sign release APK (keystore from secrets)
-        id: sign
-        continue-on-error: true
-        env:
-          KEYSTORE_B64: ${{ secrets.BUSBUS_KEYSTORE_B64 }}
-          KS_PASS: ${{ secrets.BUSBUS_KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.BUSBUS_KEY_ALIAS }}
-          KEY_PASS: ${{ secrets.BUSBUS_KEY_PASSWORD }}
-        run: |
-          set -e
-          if [ -z "$KEYSTORE_B64" ]; then
-            echo "Секреты keystore не заданы — release подписан debug-ключом"
-            exit 0
-          fi
-          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/busbus.jks"
-          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
-          UNSIGNED=apk/app/build/outputs/apk/release/app-release-unsigned.apk
-          test -f "$UNSIGNED" || UNSIGNED=apk/app/build/outputs/apk/release/app-release.apk
-          "$BT/zipalign" -f -p 4 "$UNSIGNED" "$RUNNER_TEMP/aligned.apk"
-          "$BT/apksigner" sign --ks "$RUNNER_TEMP/busbus.jks" \
-            --ks-pass "pass:$KS_PASS" --key-pass "pass:$KEY_PASS" --ks-key-alias "$KEY_ALIAS" \
-            --out "$RUNNER_TEMP/busbus-release.apk" "$RUNNER_TEMP/aligned.apk"
-          "$BT/apksigner" verify --print-certs "$RUNNER_TEMP/busbus-release.apk"
-          cp "$RUNNER_TEMP/busbus-release.apk" ci/apk/busbus.apk
-
       - name: Collect APKs
         run: |
           mkdir -p ci/apk
           cp apk/app/build/outputs/apk/debug/app-debug.apk ci/apk/busbus-debug.apk
-          # если отдельной подписи не было — берём release-сборку (подписана debug-ключом)
-          if [ ! -s ci/apk/busbus.apk ]; then
-            REL=apk/app/build/outputs/apk/release/app-release.apk
-            test -f "$REL" || REL=apk/app/build/outputs/apk/release/app-release-unsigned.apk
-            cp "$REL" ci/apk/busbus.apk
+          # release обязан быть подписан постоянным ключом: неподписанной
+          # сборки быть не должно, иначе на телефон уедет APK с конфликтом
+          REL=apk/app/build/outputs/apk/release/app-release.apk
+          if [ ! -f "$REL" ]; then
+            echo "::error::Нет подписанного app-release.apk — проверьте ключ в apk/keystore"
+            exit 1
           fi
+          cp "$REL" ci/apk/busbus.apk
           BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
           echo "--- release"
           "$BT/aapt2" dump badging ci/apk/busbus.apk | head -2 || true
           echo "--- debug"
           "$BT/aapt2" dump badging ci/apk/busbus-debug.apk | head -2 || true
           ls -la ci/apk
+
+      # Подпись: release собирается с постоянным ключом из apk/keystore
+      # (см. build.gradle.kts). Здесь проверяем, что APK подписан именно им:
+      # debug-ключ раннера у каждого прогона новый, и обновление «поверх»
+      # падало бы с конфликтом пакетов.
+      - name: Verify release signature
+        run: |
+          set -e
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$BT/apksigner" verify --print-certs ci/apk/busbus.apk | tee /tmp/certs.txt
+          ACTUAL=$(grep -i "certificate SHA-256 digest" /tmp/certs.txt | head -1 | awk '{print $NF}' | tr -d ':' | tr 'A-Z' 'a-z')
+          echo "отпечаток: $ACTUAL"
+          if [ "$ACTUAL" != "e0b53635e327b508397fa345c00c85cf2407f228b1270ad9ed987d2fdd7d4be4" ]; then
+            echo "::error::APK подписан не постоянным ключом BusBus — обновление поверх не установится"
+            exit 1
+          fi
 
       - name: Publish APK to ci/apk branch
         run: |

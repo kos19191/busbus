@@ -5,6 +5,8 @@ import android.annotation.SuppressLint;
 import android.appwidget.AppWidgetManager;
 import android.content.ComponentName;
 import android.content.Intent;
+import android.content.pm.PackageInfo;
+import android.content.pm.Signature;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.os.Build;
@@ -379,6 +381,14 @@ public class MainActivity extends AppCompatActivity {
                     conn.disconnect();
 
                     if (apk.length() < 100_000) throw new IOException("файл слишком мал");
+                    // Подпись: обновление ставится только поверх такой же
+                    // подписи. Если ключ другой (старые сборки подписывались
+                    // debug-ключом раннера), установщик скажет «конфликт с
+                    // другим пакетом» и ничего не объяснит — говорим заранее.
+                    if (!sameSigner(apk)) {
+                        jsCallback("window.BusBusUpdate&&BusBusUpdate.onSignatureMismatch", "другой ключ подписи");
+                        return;
+                    }
                     launchInstaller(apk);
                 } catch (Exception e) {
                     jsCallback("window.BusBusUpdate&&BusBusUpdate.onError",
@@ -386,6 +396,28 @@ public class MainActivity extends AppCompatActivity {
                 }
             }
         }).start();
+    }
+
+    /**
+     * Совпадает ли подпись скачанного APK с подписью установленного приложения.
+     * true — можно ставить поверх (или проверить не удалось: тогда не мешаем).
+     */
+    @SuppressWarnings("deprecation")
+    private boolean sameSigner(final java.io.File apk) {
+        try {
+            android.content.pm.PackageManager pm = getPackageManager();
+            PackageInfo mine = pm.getPackageInfo(getPackageName(), android.content.pm.PackageManager.GET_SIGNATURES);
+            PackageInfo other = pm.getPackageArchiveInfo(apk.getAbsolutePath(), android.content.pm.PackageManager.GET_SIGNATURES);
+            if (mine == null || other == null || mine.signatures == null || other.signatures == null) return true;
+            for (Signature a : mine.signatures) {
+                for (Signature b : other.signatures) {
+                    if (a.equals(b)) return true;
+                }
+            }
+            return false;
+        } catch (Exception e) {
+            return true;
+        }
     }
 
     /** Открыть системный установщик для скачанного APK. */
