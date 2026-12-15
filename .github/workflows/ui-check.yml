@@ -45,7 +45,7 @@ jobs:
       # Логи проверок кладём в ветку ci/logs: журнал джобы в Actions нельзя
       # прочитать извне, а разбираться с упавшим тестом как-то надо.
       - name: Publish check log
-        if: always()
+        if: steps.checks.outcome != 'success'
         run: |
           set -e
           git config user.name "Arena Agent"
