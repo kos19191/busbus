@@ -29,7 +29,8 @@ export { installAndroidBridge, isNativeHttp, setHttpImpl } from '${join(root, 'c
 export { loadSnapshot, SnapshotProvider } from '${join(root, 'core/src/transport/snapshot.ts').replace(/\\/g, '/')}';
 export { DemoProvider } from '${join(root, 'core/src/data/demo.ts').replace(/\\/g, '/')}';
 export { createProvider } from '${join(root, 'core/src/transport/index.ts').replace(/\\/g, '/')}';
-export { Store, normalizeRefreshSec, defaultRefreshSec, REFRESH_DEMO_SEC, REFRESH_LIVE_SEC } from '${join(root, 'core/src/ui/store.ts').replace(/\\/g, '/')}';
+export { parseVersion, isNewer } from '${join(root, 'core/src/update.ts').replace(/\\/g, '/')}';
+export { Store, normalizeRefreshSec, defaultRefreshSec, REFRESH_DEMO_SEC, REFRESH_LIVE_SEC, normalizeTileScale, TILE_SCALE_MIN, TILE_SCALE_MAX, THEMES } from '${join(root, 'core/src/ui/store.ts').replace(/\\/g, '/')}';
 `,
 );
 await build({
@@ -57,6 +58,12 @@ const {
   defaultRefreshSec,
   REFRESH_DEMO_SEC,
   REFRESH_LIVE_SEC,
+  normalizeTileScale,
+  TILE_SCALE_MIN,
+  TILE_SCALE_MAX,
+  THEMES,
+  parseVersion,
+  isNewer,
   KrskProvider,
   krkAllRoutes,
   krkStopsIndex,
@@ -635,6 +642,45 @@ for (const name of sideNames) {
 ok(sideDirty === 0, 'в подписях сторон нет служебных id маршрутов');
 ok(sideDistinct / sideStops > 0.95, 'подписи сторон различимы почти везде', `${sideDistinct} из ${sideStops}`);
 setHttpImpl(async () => ({ status: 200, text: krkSampleText, headers: {} }));
+
+
+// --- вид: темы и размер плиток ---
+mem.clear();
+store = new Store();
+ok(store.get().tileScale === 1, 'плитки по умолчанию обычного размера', String(store.get().tileScale));
+ok(store.get().theme === 'dark', 'тема по умолчанию — ночная', String(store.get().theme));
+ok(THEMES.length >= 4, 'тем несколько на выбор', THEMES.join(', '));
+
+ok(normalizeTileScale(0.5) === TILE_SCALE_MIN, 'слишком мелкий масштаб поднимается до минимума', String(normalizeTileScale(0.5)));
+ok(normalizeTileScale(9) === TILE_SCALE_MAX, 'слишком крупный опускается до максимума', String(normalizeTileScale(9)));
+ok(normalizeTileScale('abc') === 1, 'мусор в масштабе не ломает вид', String(normalizeTileScale('abc')));
+ok(normalizeTileScale(1.23) === 1.23, 'дробный масштаб сохраняется', String(normalizeTileScale(1.23)));
+
+store.set({ tileScale: 1.3, theme: 'amoled' });
+const againView = new Store();
+ok(againView.get().tileScale === 1.3, 'размер плиток запоминается между запусками', String(againView.get().tileScale));
+ok(againView.get().theme === 'amoled', 'выбранная тема запоминается', againView.get().theme);
+
+mem.clear();
+mem.set('busbus.settings.v2', JSON.stringify({ theme: 'чёрная-неизвестная', tileScale: 'ppp' }));
+const brokenView = new Store();
+ok(brokenView.get().theme === 'dark', 'неизвестная тема заменяется ночной', brokenView.get().theme);
+ok(brokenView.get().tileScale === 1, 'битый масштаб заменяется обычным', String(brokenView.get().tileScale));
+
+// старые сохранения без новых полей открываются с умолчаниями
+mem.clear();
+mem.set('busbus.settings.v2', JSON.stringify({ mode: 'live', modeDefaultedLive: true }));
+const oldSave = new Store();
+ok(oldSave.get().tileScale === 1 && oldSave.get().theme === 'dark', 'старое сохранение получает новые умолчания вида');
+
+
+// --- обновления внутри приложения ---
+ok(parseVersion('v1.3.8').join('.') === '1.3.8', 'версия разбирается из тега', parseVersion('v1.3.8').join('.'));
+ok(parseVersion('1.3.8-debug').join('.') === '1.3.8', 'суффикс сборки не мешает', parseVersion('1.3.8-debug').join('.'));
+ok(isNewer('1.3.9', '1.3.8'), 'новая версия определяется');
+ok(!isNewer('1.3.8', '1.3.8'), 'та же версия не считается обновлением');
+ok(!isNewer('1.3.7', '1.3.8'), 'старая версия не предлагается');
+ok(isNewer('1.10.0', '1.9.0'), 'сравнение по числам, а не по строкам');
 
 rmSync(work, { recursive: true, force: true });
 console.log(failures ? `\nПРОВАЛЕНО проверок: ${failures}` : '\nВсе проверки парсера пройдены');

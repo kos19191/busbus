@@ -4,7 +4,9 @@ import { setProxy } from '../transport/http';
 import type { DataMode, Route, RouteStop, Stop, StopBoard, TransportKind, Vehicle } from '../transport/types';
 import { CITY, KIND_COLOR, KIND_LABEL } from '../transport/types';
 import { krkCatalogEntry, krkStaticStops, krkStopSides } from '../transport/krsk';
-import { Store, defaultRefreshSec, normalizeRefreshSec, type SelectionState } from './store';
+import { Store, defaultRefreshSec, normalizeRefreshSec, normalizeTileScale, TILE_SCALE_MIN, TILE_SCALE_MAX, type SelectionState } from './store';
+import { fetchLatestRelease, isNewer, type ReleaseInfo } from '../update';
+import { androidBridge } from '../transport/http';
 import { h, clear } from './dom';
 import { alertDialog } from './dialogs';
 import {
@@ -72,6 +74,7 @@ export class BusApp {
 
   mount(root: HTMLElement): void {
     this.applyTheme();
+    this.registerUpdateBridge();
     this.installHistory();
     root.innerHTML = '';
     const topbar = h('div', { class: 'topbar' });
@@ -786,6 +789,14 @@ export class BusApp {
   /** Выбранная сторона остановки (номер точки в реестре портала). */
   private boardSide: number | null = null;
 
+  /** Последний проверенный релиз и состояние установки обновления. */
+  private update: {
+    status: 'idle' | 'checking' | 'ready' | 'current' | 'error' | 'downloading';
+    release?: ReleaseInfo;
+    progress?: number;
+    message?: string;
+  } = { status: 'idle' };
+
   private async openStopBoard(stop: RouteStop | Stop): Promise<void> {
     const name = stop.name;
     const full: Stop | undefined = 'routes' in stop
@@ -1069,27 +1080,175 @@ export class BusApp {
       );
     }
     body.append(h('div', { class: 'section-title' }, 'Вид'));
+
+    // Тема: несколько готовых палитр вместо одного переключателя «светлая».
+    // Образец каждой темы собран из её собственных цветов, чтобы выбирать
+    // глазами, а не по названию.
+    const themeNames: Record<string, string> = {
+      dark: 'Ночная',
+      amoled: 'Чёрная',
+      blue: 'Синяя',
+      light: 'Светлая',
+      sand: 'Песочная',
+      auto: 'Как в системе',
+    };
+    const themePreview: Record<string, { bg: string; card: string; text: string; accent: string }> = {
+      dark: { bg: '#0e1116', card: '#1b2230', text: '#eef2f7', accent: '#34d399' },
+      amoled: { bg: '#000000', card: '#101418', text: '#f3f6fa', accent: '#2dd4bf' },
+      blue: { bg: '#0a1220', card: '#14223a', text: '#e8f0fb', accent: '#60a5fa' },
+      light: { bg: '#f2f5f9', card: '#ffffff', text: '#10151c', accent: '#34d399' },
+      sand: { bg: '#efe8dc', card: '#fffaf1', text: '#241d14', accent: '#0f9d6f' },
+      auto: { bg: 'linear-gradient(135deg, #0e1116 50%, #f2f5f9 50%)', card: '#1b2230', text: '#eef2f7', accent: '#34d399' },
+    };
+    const themeCard = (id: string) => {
+      const p = themePreview[id];
+      const active = s.theme === id;
+      return h(
+        'button',
+        {
+          class: `theme-card${active ? ' theme-card--active' : ''}`,
+          type: 'button',
+          'aria-pressed': active ? 'true' : 'false',
+          title: themeNames[id],
+          onClick: () => {
+            this.store.set({ theme: id as typeof s.theme });
+            this.applyTheme();
+            this.renderSheet();
+          },
+        },
+        h(
+          'span',
+          { class: 'theme-card__sample', style: { background: p.bg } },
+          h('span', { class: 'theme-card__dot', style: { background: p.accent } }),
+          h('span', { class: 'theme-card__bar', style: { background: p.card } }),
+          h('span', { class: 'theme-card__line', style: { background: p.text } }),
+        ),
+        h('span', { class: 'theme-card__name' }, themeNames[id]),
+      );
+    };
     body.append(
       h(
         'div',
         { class: 'card' },
+        h('div', { class: 'row__title' }, 'Тема'),
+        h('div', { class: 'card__hint', style: { marginTop: '4px' } }, 'Цвета интерфейса. «Как в системе» следует настройке телефона.'),
+        h('div', { class: 'theme-grid' }, ...['dark', 'amoled', 'blue', 'light', 'sand', 'auto'].map(themeCard)),
+      ),
+    );
+
+    // Размер плиток: ползунок меняет масштаб сразу, без перезагрузки —
+    // образцы ниже перерисовываются тем же CSS-переменным.
+    const pct = Math.round(s.tileScale * 100);
+    const applyScale = (value: number, persist: boolean) => {
+      const next = normalizeTileScale(value, 1);
+      if (persist) this.store.set({ tileScale: next });
+      this.applyTileScale(persist ? next : value);
+      const label = this.refs?.sheet.querySelector('[data-tile-scale-label]');
+      if (label) label.textContent = `${Math.round((persist ? next : value) * 100)}%`;
+    };
+    body.append(
+      h(
+        'div',
+        { class: 'card' },
+        h('div', { class: 'row__title' }, 'Размер плиток маршрутов'),
+        h('div', { class: 'card__hint', style: { marginTop: '4px' } }, 'Потяните ползунок — плитки меняются сразу. Значение запоминается.'),
         h(
           'div',
-          { class: 'switch-row' },
-          h('div', { class: 'row__grow' }, h('div', { class: 'row__title' }, 'Светлая тема'), h('div', { class: 'card__hint' }, 'Удобно днём на солнце')),
-          h('div', {
-            class: `switch${s.theme === 'light' ? ' switch--on' : ''}`,
-            role: 'switch',
-            tabindex: '0',
-            onClick: () => {
-              this.store.set({ theme: s.theme === 'light' ? 'dark' : 'light' });
-              this.applyTheme();
+          { class: 'scale-row' },
+          h('button', {
+            class: 'btn btn--sm',
+            type: 'button',
+            'aria-label': 'Мельче',
+            onClick: () => applyScale(this.store.get().tileScale - 0.1, true),
+          }, '−'),
+          h('input', {
+            class: 'scale-input',
+            type: 'range',
+            min: String(TILE_SCALE_MIN * 100),
+            max: String(TILE_SCALE_MAX * 100),
+            step: '5',
+            value: String(pct),
+            onInput: (e: Event) => applyScale(Number((e.target as HTMLInputElement).value) / 100, false),
+            onChange: (e: Event) => {
+              applyScale(Number((e.target as HTMLInputElement).value) / 100, true);
               this.renderSheet();
             },
           }),
+          h('button', {
+            class: 'btn btn--sm',
+            type: 'button',
+            'aria-label': 'Крупнее',
+            onClick: () => applyScale(this.store.get().tileScale + 0.1, true),
+          }, '+'),
+          h('span', { class: 'scale-value', 'data-tile-scale-label': '1' }, `${pct}%`),
+        ),
+        // Живой образец: те же плитки, что на экране маршрутов
+        h(
+          'div',
+          { class: 'route-grid', style: { marginTop: '12px' } },
+          ...[
+            { number: '21', color: '#ff7a1a' },
+            { number: '85', color: '#ff7a1a' },
+            { number: '4т', color: '#3b82f6' },
+            { number: '7тр', color: '#e11d48' },
+          ].map((sample) =>
+            h(
+              'div',
+              { class: 'route-tile' },
+              h('span', { class: 'route-tile__num', style: { color: sample.color } }, sample.number),
+              h('span', { class: 'route-tile__kind' }, 'образец'),
+            ),
+          ),
         ),
       ),
     );
+    // Обновления: проверяем релиз на GitHub и, если он новее, ставим поверх.
+    // В APK это делает нативная часть (системный установщик), в вебе — ссылка.
+    const upd = this.update;
+    const native = androidBridge();
+    const currentVersion = this.opts.version ?? native?.versionName?.() ?? '';
+    const updateButton = (label: string, onClick: () => void) =>
+      h('button', { class: 'btn btn--sm', type: 'button', onClick }, label);
+    body.append(h('div', { class: 'section-title' }, 'Обновления'));
+    body.append(
+      h(
+        'div',
+        { class: 'card' },
+        h('div', { class: 'row__title' }, currentVersion ? `Версия ${currentVersion}` : 'Версия приложения'),
+        h(
+          'div',
+          { class: 'card__hint', style: { marginTop: '4px' } },
+          upd.status === 'checking'
+            ? 'Проверяю последний релиз…'
+            : upd.status === 'downloading'
+              ? `Скачиваю обновление… ${upd.progress ?? 0}%`
+              : upd.status === 'ready'
+                ? `Доступна версия ${upd.release?.version}. Установка поверх — данные и настройки сохранятся.`
+                : upd.status === 'current'
+                  ? 'У вас последняя версия.'
+                  : upd.status === 'error'
+                    ? (upd.message ?? 'Не удалось проверить обновления. Проверьте интернет.')
+                    : 'Приложение само проверяет обновления и ставит их поверх — переносить ничего не нужно.',
+        ),
+        h(
+          'div',
+          { style: { display: 'flex', gap: '8px', marginTop: '12px', flexWrap: 'wrap' } },
+          upd.status === 'ready' || upd.status === 'downloading'
+            ? updateButton(
+                upd.status === 'downloading' ? 'Скачивается…' : native ? 'Скачать и установить' : 'Открыть страницу релиза',
+                () => this.installUpdate(),
+              )
+            : updateButton(upd.status === 'checking' ? 'Проверяю…' : 'Проверить обновления', () => void this.checkUpdates()),
+          upd.release
+            ? updateButton('Что нового', () => {
+                const notes = (upd.release?.notes ?? '').replace(/^#.*$/m, '').trim();
+                void alertDialog(`BusBus ${upd.release?.version}`, notes || 'Описание релиза — на GitHub.');
+              })
+            : null,
+        ),
+      ),
+    );
+
     body.append(h('div', { class: 'section-title' }, 'О приложении'));
     body.append(
       h(
@@ -1160,10 +1319,88 @@ export class BusApp {
     );
   }
 
+  // ---------- обновления ----------
+
+  /**
+   * Проверить последний релиз. Сравниваем с версией сборки, а не с датой:
+   * версия вшита в бандл, поэтому ответ всегда честный.
+   */
+  async checkUpdates(): Promise<void> {
+    this.update = { ...this.update, status: 'checking', message: undefined };
+    this.renderSheet();
+    const release = await fetchLatestRelease();
+    const current = this.opts.version ?? androidBridge()?.versionName?.() ?? '';
+    if (!release) {
+      this.update = { status: 'error', message: 'Не удалось связаться с GitHub. Проверьте интернет.' };
+    } else if (current && isNewer(release.version, current)) {
+      this.update = { status: 'ready', release };
+    } else {
+      this.update = { status: 'current', release };
+    }
+    this.renderSheet();
+  }
+
+  /**
+   * Скачать и поставить обновление.
+   *
+   * В APK файл качает нативная часть и открывает системный установщик —
+   * подтвердить установку система просит сама. В браузере установить ничего
+   * нельзя, поэтому открываем страницу релиза.
+   */
+  installUpdate(): void {
+    const release = this.update.release;
+    if (!release) return;
+    const native = androidBridge();
+    if (native?.downloadAndInstall && release.apkUrl) {
+      this.update = { ...this.update, status: 'downloading', progress: 0 };
+      this.renderSheet();
+      native.downloadAndInstall(release.apkUrl);
+      return;
+    }
+    window.open(release.pageUrl, '_blank');
+  }
+
+  /** Обратные вызовы из нативной части при скачивании обновления. */
+  private registerUpdateBridge(): void {
+    const g = globalThis as unknown as { BusBusUpdate?: Record<string, (arg: string) => void> };
+    g.BusBusUpdate = {
+      onProgress: (pct: string) => {
+        this.update = { ...this.update, status: 'downloading', progress: Number(pct) || 0 };
+        this.renderSheet();
+      },
+      onReady: () => {
+        this.update = { ...this.update, status: 'current', message: undefined };
+        this.toast('Установщик открыт — подтвердите установку');
+        this.renderSheet();
+      },
+      onNeedPermission: () => {
+        this.update = {
+          ...this.update,
+          status: 'ready',
+          message: 'Разрешите установку из этого источника и нажмите «Скачать и установить» снова.',
+        };
+        this.toast('Разрешите установку приложений для BusBus');
+        this.renderSheet();
+      },
+      onError: (message: string) => {
+        this.update = { status: 'error', message: `Не удалось скачать: ${message}` };
+        this.renderSheet();
+      },
+    };
+  }
+
   private applyTheme(): void {
     const t = this.store.get().theme;
     const auto = window.matchMedia?.('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
     document.documentElement.dataset.theme = t === 'auto' ? auto : t;
+    // Ползунок размера плиток живёт в CSS-переменной: так масштаб меняется
+    // мгновенно, без перерисовки списка
+    this.applyTileScale(this.store.get().tileScale);
+  }
+
+  /** Применить масштаб плиток (0.8…1.4) ко всему интерфейсу. */
+  private applyTileScale(scale: number): void {
+    document.documentElement.style.setProperty('--tile-scale', String(scale));
   }
 
   toast(message: string): void {

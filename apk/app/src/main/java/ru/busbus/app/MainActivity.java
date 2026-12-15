@@ -2,6 +2,7 @@ package ru.busbus.app;
 
 import android.Manifest;
 import android.annotation.SuppressLint;
+import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.os.Build;
@@ -232,9 +233,136 @@ public class MainActivity extends AppCompatActivity {
             }
         }
 
+        /** Версия приложения — веб-ядру нужно сравнить её с последним релизом. */
+        @android.webkit.JavascriptInterface
+        public String versionName() {
+            return BuildConfig.VERSION_NAME;
+        }
+
+        /** Есть ли уже разрешение ставить обновления (Android 8+). */
+        @android.webkit.JavascriptInterface
+        public boolean canInstall() {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                return getPackageManager().canRequestPackageInstalls();
+            }
+            return true;
+        }
+
+        /** Скачать APK по ссылке и открыть установщик. Прогресс — в BusBusUpdate. */
+        @android.webkit.JavascriptInterface
+        public void downloadAndInstall(String url) {
+            installUpdateFrom(url);
+        }
+
         private String errorEnvelope(String message) {
             return "{\"status\":0,\"text\":\"\",\"headers\":{},\"error\":" + JSONObject.quote(message) + "}";
         }
+    }
+
+    /**
+     * Скачивание обновления и передача его системному установщику.
+     *
+     * Android не позволяет ставить APK молча: приложение может только скачать
+     * файл и открыть системный установщик, где пользователь подтверждает
+     * установку поверх. Прогресс отдаём в веб-ядро через BusBusUpdate.
+     */
+    private void installUpdateFrom(final String url) {
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    if (url == null || !url.startsWith("https://")) {
+                        jsCallback("window.BusBusUpdate&&BusBusUpdate.onError", "Некорректная ссылка");
+                        return;
+                    }
+                    java.io.File dir = new java.io.File(getCacheDir(), "updates");
+                    if (!dir.exists() && !dir.mkdirs()) throw new IOException("нет папки для загрузки");
+                    // Старые файлы убираем: место на телефоне не бесконечное
+                    java.io.File[] old = dir.listFiles();
+                    if (old != null) for (java.io.File f : old) f.delete();
+
+                    java.io.File apk = new java.io.File(dir, "busbus-update.apk");
+                    HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
+                    conn.setConnectTimeout(15000);
+                    conn.setReadTimeout(60000);
+                    conn.setInstanceFollowRedirects(true);
+                    conn.setRequestProperty("User-Agent", "BusBus/" + BuildConfig.VERSION_NAME);
+                    int code = conn.getResponseCode();
+                    if (code != 200) throw new IOException("HTTP " + code);
+                    // getContentLengthLong появился только в API 24, а приложение
+                    // ставится с Android 6.0 (API 23) — берём int-версию
+                    long total = conn.getContentLength();
+                    InputStream in = conn.getInputStream();
+                    java.io.FileOutputStream out = new java.io.FileOutputStream(apk);
+                    byte[] buf = new byte[32768];
+                    long done = 0;
+                    int n;
+                    int lastPct = -1;
+                    while ((n = in.read(buf)) > 0) {
+                        out.write(buf, 0, n);
+                        done += n;
+                        if (total > 0) {
+                            int pct = (int) (done * 100 / total);
+                            if (pct / 5 != lastPct / 5) {
+                                lastPct = pct;
+                                jsCallback("window.BusBusUpdate&&BusBusUpdate.onProgress", String.valueOf(pct));
+                            }
+                        }
+                    }
+                    out.close();
+                    in.close();
+                    conn.disconnect();
+
+                    if (apk.length() < 100_000) throw new IOException("файл слишком мал");
+                    launchInstaller(apk);
+                } catch (Exception e) {
+                    jsCallback("window.BusBusUpdate&&BusBusUpdate.onError",
+                            e.getClass().getSimpleName() + ": " + String.valueOf(e.getMessage()));
+                }
+            }
+        }).start();
+    }
+
+    /** Открыть системный установщик для скачанного APK. */
+    private void launchInstaller(final java.io.File apk) {
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    // Android 8+: установка из неизвестных источников — отдельное
+                    // разрешение для приложения. Если его нет, ведём в настройки.
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                            && !getPackageManager().canRequestPackageInstalls()) {
+                        jsCallback("window.BusBusUpdate&&BusBusUpdate.onNeedPermission", "1");
+                        Intent settings = new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES);
+                        settings.setData(android.net.Uri.parse("package:" + getPackageName()));
+                        startActivity(settings);
+                        return;
+                    }
+                    android.net.Uri uri = androidx.core.content.FileProvider.getUriForFile(
+                            MainActivity.this, getPackageName() + ".fileprovider", apk);
+                    Intent intent = new Intent(Intent.ACTION_VIEW);
+                    intent.setDataAndType(uri, "application/vnd.android.package-archive");
+                    intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+                    startActivity(intent);
+                    jsCallback("window.BusBusUpdate&&BusBusUpdate.onReady", "1");
+                } catch (Exception e) {
+                    jsCallback("window.BusBusUpdate&&BusBusUpdate.onError",
+                            "Установщик: " + String.valueOf(e.getMessage()));
+                }
+            }
+        });
+    }
+
+    /** Позвать функцию веб-ядра с одним строковым аргументом. */
+    private void jsCallback(final String fn, final String arg) {
+        if (webView == null) return;
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                webView.evaluateJavascript(fn + "(" + jsString(arg) + ")", null);
+            }
+        });
     }
 
     private static String readAll(InputStream stream) throws IOException {

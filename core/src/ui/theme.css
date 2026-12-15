@@ -29,6 +29,63 @@
   --safe-bottom: env(safe-area-inset-bottom, 0px);
 }
 
+/* Чёрная тема для OLED: фон полностью чёрный, экономит батарею на AMOLED. */
+:root[data-theme='amoled'] {
+  --bg: #000000;
+  --bg-soft: #07090c;
+  --bg-elev: #101418;
+  --panel: rgba(8, 10, 13, 0.96);
+  --panel-solid: #07090c;
+  --text: #f3f6fa;
+  --muted: #93a0b4;
+  --muted-2: #6b7889;
+  --line: rgba(255, 255, 255, 0.1);
+  --line-strong: rgba(255, 255, 255, 0.18);
+  --accent: #2dd4bf;
+  --accent-2: #14b8a6;
+  --accent-ink: #04231f;
+  --shadow: 0 10px 30px rgba(0, 0, 0, 0.7);
+  --shadow-sm: 0 4px 14px rgba(0, 0, 0, 0.6);
+}
+
+/* Синяя ночь: спокойная холодная палитра, меньше контраста ночью. */
+:root[data-theme='blue'] {
+  --bg: #0a1220;
+  --bg-soft: #0f1a2c;
+  --bg-elev: #14223a;
+  --panel: rgba(12, 22, 38, 0.94);
+  --panel-solid: #0f1a2c;
+  --text: #e8f0fb;
+  --muted: #8ba0bf;
+  --muted-2: #64799a;
+  --line: rgba(160, 200, 255, 0.12);
+  --line-strong: rgba(160, 200, 255, 0.2);
+  --accent: #60a5fa;
+  --accent-2: #3b82f6;
+  --accent-ink: #06182f;
+  --shadow: 0 10px 30px rgba(2, 8, 20, 0.5);
+  --shadow-sm: 0 4px 14px rgba(2, 8, 20, 0.4);
+}
+
+/* Песочная светлая: тёплый фон, мягче белого на солнце. */
+:root[data-theme='sand'] {
+  --bg: #efe8dc;
+  --bg-soft: #f8f3e9;
+  --bg-elev: #fffaf1;
+  --panel: rgba(255, 250, 241, 0.96);
+  --panel-solid: #fffaf1;
+  --text: #241d14;
+  --muted: #6d6151;
+  --muted-2: #918475;
+  --line: rgba(60, 45, 25, 0.1);
+  --line-strong: rgba(60, 45, 25, 0.18);
+  --accent: #0f9d6f;
+  --accent-2: #0b8560;
+  --accent-ink: #eafff7;
+  --shadow: 0 12px 28px rgba(80, 60, 30, 0.16);
+  --shadow-sm: 0 4px 12px rgba(80, 60, 30, 0.12);
+}
+
 :root[data-theme='light'] {
   --bg: #f2f5f9;
   --bg-soft: #ffffff;
@@ -368,8 +425,10 @@ a {
 
 .route-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(92px, 1fr));
-  gap: 8px;
+  /* --tile-scale задаётся из настроек: пользователь тянет ползунок и видит,
+     как плитки меняются прямо на экране */
+  grid-template-columns: repeat(auto-fill, minmax(calc(92px * var(--tile-scale, 1)), 1fr));
+  gap: calc(8px * var(--tile-scale, 1));
 }
 
 .route-tile {
@@ -377,9 +436,9 @@ a {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 4px;
-  min-height: 72px;
-  padding: 10px 11px;
+  gap: calc(4px * var(--tile-scale, 1));
+  min-height: calc(72px * var(--tile-scale, 1));
+  padding: calc(10px * var(--tile-scale, 1)) calc(11px * var(--tile-scale, 1));
   border-radius: 14px;
   background: var(--bg-elev);
   border: 1px solid var(--line);
@@ -392,14 +451,14 @@ a {
 }
 
 .route-tile__num {
-  font-size: 21px;
+  font-size: calc(21px * var(--tile-scale, 1));
   font-weight: 800;
   line-height: 1.05;
   letter-spacing: -0.02em;
 }
 
 .route-tile__kind {
-  font-size: 11px;
+  font-size: calc(11px * var(--tile-scale, 1));
   color: var(--muted);
   font-weight: 600;
   display: inline-flex;
@@ -408,7 +467,7 @@ a {
 }
 
 .route-tile__ends {
-  font-size: 11.5px;
+  font-size: calc(11.5px * var(--tile-scale, 1));
   color: var(--muted-2);
   line-height: 1.2;
   display: -webkit-box;
@@ -1101,4 +1160,96 @@ a {
 .note-card__icon {
   font-size: 20px;
   line-height: 1.2;
+}
+
+/* ---------- выбор темы и размер плиток ---------- */
+
+.theme-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(84px, 1fr));
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.theme-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--bg-elev);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+}
+
+.theme-card--active {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.theme-card__sample {
+  position: relative;
+  display: block;
+  height: 42px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  overflow: hidden;
+}
+
+.theme-card__dot {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+}
+
+.theme-card__bar {
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  bottom: 6px;
+  height: 12px;
+  border-radius: 4px;
+}
+
+.theme-card__line {
+  position: absolute;
+  left: 20px;
+  top: 20px;
+  right: 20px;
+  height: 3px;
+  border-radius: 2px;
+  opacity: 0.55;
+}
+
+.theme-card__name {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.scale-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.scale-input {
+  flex: 1;
+  min-width: 0;
+  accent-color: var(--accent);
+  height: 28px;
+}
+
+.scale-value {
+  min-width: 46px;
+  text-align: right;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
 }

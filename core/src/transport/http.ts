@@ -67,6 +67,17 @@ interface AndroidBridge {
   httpGet?: (url: string) => string;
   /** Список ближайших остановок (есть в нативной части, использует локальный каталог) */
   nearbyStops?: (lat: number, lon: number, limit: number) => string;
+  /** Версия установленного APK, например 1.3.8 */
+  versionName?: () => string;
+  /** Разрешена ли установка обновлений (Android 8+: «неизвестные источники») */
+  canInstall?: () => boolean;
+  /** Скачать APK и открыть системный установщик; прогресс — в window.BusBusUpdate */
+  downloadAndInstall?: (url: string) => void;
+}
+
+/** Нативный мост, если приложение запущено в APK. */
+export function androidBridge(): AndroidBridge | undefined {
+  return (globalThis as unknown as { BusBusAndroid?: AndroidBridge }).BusBusAndroid;
 }
 
 /** Тип моста для UI-слоя: проверка возможностей без импорта Android-кода */

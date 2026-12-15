@@ -1,9 +1,25 @@
 import type { DataMode, Route, TransportKind } from '../transport/types';
 import { safeLocalGet, safeLocalSet } from './dom';
 
+/** Тема оформления: три тёмных варианта, светлая и «песочная». */
+export type ThemeId = 'dark' | 'amoled' | 'blue' | 'light' | 'sand' | 'auto';
+export const THEMES: ThemeId[] = ['dark', 'amoled', 'blue', 'light', 'sand', 'auto'];
+
+/** Размер плиток маршрутов: 1 — как задумано, 1.4 — крупные, 0.8 — мелкие. */
+export const TILE_SCALE_MIN = 0.8;
+export const TILE_SCALE_MAX = 1.4;
+
+export function normalizeTileScale(value: unknown, fallback = 1): number {
+  const n = Number(value);
+  if (!Number.isFinite(n) || n <= 0) return fallback;
+  return Math.min(TILE_SCALE_MAX, Math.max(TILE_SCALE_MIN, Math.round(n * 100) / 100));
+}
+
 export interface Settings {
   mode: DataMode;
-  theme: 'dark' | 'light' | 'auto';
+  theme: ThemeId;
+  /** Масштаб плиток маршрутов: 0.8…1.4 */
+  tileScale: number;
   proxyEnabled: boolean;
   proxyTemplate: string;
   favorites: string[];
@@ -54,6 +70,7 @@ export function defaultRefreshSec(mode: DataMode): number {
 const DEFAULTS: Settings = {
   mode: 'live',
   theme: 'dark',
+  tileScale: 1,
   proxyEnabled: false,
   proxyTemplate: 'https://api.allorigins.win/raw?url={url}',
   favorites: [],
@@ -92,6 +109,8 @@ export class Store {
     if (!this.state.proxyTemplate) this.state.proxyTemplate = DEFAULTS.proxyTemplate;
     this.state.refreshSec = normalizeRefreshSec(this.state.refreshSec, defaultRefreshSec(this.state.mode));
     if (typeof this.state.showReturn !== 'boolean') this.state.showReturn = DEFAULTS.showReturn;
+    if (!THEMES.includes(this.state.theme)) this.state.theme = DEFAULTS.theme;
+    this.state.tileScale = normalizeTileScale(this.state.tileScale, DEFAULTS.tileScale);
     this.migrate();
   }
 
