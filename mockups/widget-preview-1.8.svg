@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360" viewBox="0 0 640 360"><rect width="100%" height="100%" fill="#1a2430"/>
+<rect x="0" y="0" width="640" height="360" rx="40" fill="#FFF6E9" stroke="#E6D9C4" stroke-width="2"/>
+<rect x="24" y="24" width="60" height="40" rx="14" fill="#ff7a1a"/>
+<text x="36.0" y="53.0" font-family="DejaVu Sans" font-size="24.0" fill="#ffffff" font-weight="700" text-anchor="start" opacity="1">21</text>
+<text x="100.0" y="54.0" font-family="DejaVu Sans" font-size="24.0" fill="#241D14" font-weight="700" text-anchor="start" opacity="1">Дрожжевой завод</text>
+<circle cx="598" cy="44" r="18" fill="#0F9D6F" opacity="0.12"/>
+<text x="598.0" y="53.0" font-family="DejaVu Sans" font-size="22.0" fill="#0F9D6F" font-weight="700" text-anchor="middle" opacity="1">↻</text>
+<text x="24.0" y="114.0" font-family="DejaVu Sans" font-size="40.0" fill="#0F9D6F" font-weight="700" text-anchor="start" opacity="1">через 4 мин</text>
+<text x="616.0" y="110.0" font-family="DejaVu Sans" font-size="23.0" fill="#241D14" font-weight="700" text-anchor="end" opacity="1">в 14:56</text>
+<text x="24.0" y="146.0" font-family="DejaVu Sans" font-size="18.0" fill="#8A7D6A" font-weight="400" text-anchor="start" opacity="1">борт Х 659 УО · едет к «Затонская» · через 3 остановки</text>
+<line x1="34" y1="172" x2="34" y2="194" stroke="#241D14" stroke-opacity="0.16" stroke-width="1.5"/>
+<rect x="28.4" y="160.79999999999998" width="11.2" height="6.8" rx="2" fill="#0F9D6F"/>
+<rect x="30.2" y="162.6" width="7.6" height="2.8" rx="0.5" fill="#FFF6E9"/>
+<circle cx="31.0" cy="168.39999999999998" r="1.7" fill="#241D14" opacity="0.6"/>
+<circle cx="37.0" cy="168.39999999999998" r="1.7" fill="#241D14" opacity="0.6"/>
+<text x="50.0" y="174.8" font-family="DejaVu Sans" font-size="19.0" fill="#241D14" font-weight="400" text-anchor="start" opacity="1">Затонская</text>
+<text x="616.0" y="174.8" font-family="DejaVu Sans" font-size="19.0" fill="#241D14" font-weight="400" text-anchor="end" opacity="0.55">14:58</text>
+<line x1="34" y1="202" x2="34" y2="224" stroke="#241D14" stroke-opacity="0.16" stroke-width="1.5"/>
+<circle cx="34" cy="198" r="4.2" fill="#241D14" opacity="0.3"/>
+<text x="50.0" y="204.8" font-family="DejaVu Sans" font-size="19.0" fill="#241D14" font-weight="400" text-anchor="start" opacity="1">Предмостная пл.</text>
+<text x="616.0" y="204.8" font-family="DejaVu Sans" font-size="19.0" fill="#241D14" font-weight="400" text-anchor="end" opacity="0.55">15:01</text>
+<line x1="34" y1="232" x2="34" y2="254" stroke="#241D14" stroke-opacity="0.16" stroke-width="1.5"/>
+<circle cx="34" cy="228" r="6.8" fill="#0F9D6F" opacity="0.18"/>
+<circle cx="34" cy="228" r="4.4" fill="#0F9D6F"/>
+<text x="50.0" y="234.8" font-family="DejaVu Sans" font-size="19.0" fill="#241D14" font-weight="700" text-anchor="start" opacity="1">Дрожжевой завод</text>
+<text x="616.0" y="234.8" font-family="DejaVu Sans" font-size="19.0" fill="#241D14" font-weight="400" text-anchor="end" opacity="0.55">15:04</text>
+<circle cx="34" cy="258" r="4.2" fill="#241D14" opacity="0.3"/>
+<text x="50.0" y="264.8" font-family="DejaVu Sans" font-size="19.0" fill="#241D14" font-weight="400" text-anchor="start" opacity="1">Спортзал</text>
+<text x="616.0" y="264.8" font-family="DejaVu Sans" font-size="19.0" fill="#241D14" font-weight="400" text-anchor="end" opacity="0.55">15:09</text>
+<text x="24.0" y="332.0" font-family="DejaVu Sans" font-size="18.0" fill="#8A7D6A" font-weight="400" text-anchor="start" opacity="1">☀ +3° · ветер 2 м/с</text>
+<text x="616.0" y="332.0" font-family="DejaVu Sans" font-size="18.0" fill="#8A7D6A" font-weight="400" text-anchor="end" opacity="1">к «Спортзал»</text></svg>

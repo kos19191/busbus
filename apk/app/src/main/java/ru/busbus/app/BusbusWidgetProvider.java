@@ -433,10 +433,11 @@ public class BusbusWidgetProvider extends AppWidgetProvider {
             if (ordinal >= from) {
                 String name = clean(row.optString("st_title", ""));
                 String time = clean(row.optString("st_arrive", ""));
-                String role = "";
-                if (ordinal == from && bestOrdinal >= 0) role = "bus";
-                else if (ordinal == targetOrdinal) role = "mine";
-                if (ordinal == from && ordinal == targetOrdinal) role = "mine";
+                // Строка может быть сразу и «где машина», и «ваша остановка»:
+                // тогда на шкале и автобус, и акцентное кольцо вокруг точки.
+                boolean isBus = ordinal == from && bestOrdinal >= 0;
+                boolean isMine = ordinal == targetOrdinal;
+                String role = isBus && isMine ? "bus+mine" : isBus ? "bus" : isMine ? "mine" : "";
                 window.add(new Row(name, time, role));
             }
             ordinal++;
@@ -644,7 +645,13 @@ public class BusbusWidgetProvider extends AppWidgetProvider {
             float radius = cell * 0.16f;
             int color = withAlpha(look.ink, 30);
             if (row != null) {
-                if ("bus".equals(row.role)) {
+                if (row.role.contains("mine")) {
+                    dot.setColor(withAlpha(look.accent, 35));
+                    canvas.drawCircle(cx, cy, cell * 0.36f, dot);
+                    dot.setColor(look.accent);
+                    canvas.drawCircle(cx, cy, cell * 0.24f, dot);
+                }
+                if (row.role.contains("bus")) {
                     // Где машина прямо сейчас: автобус стоит на шкале выше
                     // остановки, к которой едет.
                     String glyph = "🚌";
@@ -652,13 +659,7 @@ public class BusbusWidgetProvider extends AppWidgetProvider {
                     busDrawn = true;
                     continue;
                 }
-                if ("mine".equals(row.role)) {
-                    dot.setColor(look.accent);
-                    canvas.drawCircle(cx, cy, cell * 0.24f, dot);
-                    dot.setColor(withAlpha(look.accent, 35));
-                    canvas.drawCircle(cx, cy, cell * 0.36f, dot);
-                    continue;
-                }
+                if (row.role.contains("mine")) continue;
                 color = withAlpha(look.ink, 55);
             }
             dot.setColor(color);
@@ -762,7 +763,7 @@ public class BusbusWidgetProvider extends AppWidgetProvider {
             String name = row == null ? "" : row.name;
             // «Вы здесь» текстом не пишем — своя остановка выделена точкой и
             // жирным начертанием, а машину на шкале показывает автобус.
-            boolean ours = row != null && "mine".equals(row.role);
+            boolean ours = row != null && row.role.contains("mine");
             views.setTextViewText(nameIds[i], ours ? bold(name) : name);
             views.setTextColor(nameIds[i], row == null ? look.muted : (ours ? look.ink : look.muted));
             views.setTextViewText(timeIds[i], row == null || row.time.isEmpty() ? "" : row.time);
