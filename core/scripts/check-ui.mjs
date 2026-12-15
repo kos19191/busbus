@@ -108,10 +108,17 @@ ok(chips[chips.length - 1].textContent.startsWith('Все'), '«Все» — п�
 ok(chips[0].classList.contains('chip--active') && chips[0].textContent.includes('Автобусы'), 'по умолчанию выбраны автобусы', chips[0].textContent);
 ok($('.searchbar__input').placeholder.includes('маршрут'), 'на вкладке маршрутов поиск по номеру', $('.searchbar__input').placeholder);
 
+console.log('\n== Вкладки и меню ==');
+const tabLabels = $$('.tabbar__btn').map((b) => b.textContent.trim());
+ok(tabLabels.length === 3, 'в нижнем меню три вкладки', tabLabels.join(' | '));
+ok(tabLabels.some((t) => t.includes('Как доехать')), '«Как доехать» — отдельная вкладка');
+ok(!tabLabels.some((t) => t.includes('Настройки')), 'настройки убраны из нижнего меню');
+ok(!!$('.citybar__menu'), 'в правом верхнем углу есть кнопка меню');
+ok($('.citybar__menu').textContent.includes('☰'), 'это три полосы');
+
 console.log('\n== Как доехать ==');
-const planBtn = $$('.card--action').find((b) => b.textContent.includes('Как доехать'));
-ok(!!planBtn, 'кнопка «Как доехать» есть');
-planBtn.click();
+const planTab = $$('.tabbar__btn').find((b) => b.textContent.includes('Как доехать'));
+planTab.click();
 await wait();
 ok(text().includes('Как доехать') && text().includes('Откуда'), 'экран поездки открылся');
 
@@ -139,31 +146,33 @@ ok(!!$('.plan-card'), 'варианты поездки отрисованы');
 ok($('.plan-card').textContent.includes('Автобус'), 'в варианте указан вид транспорта', $('.plan-card').textContent.slice(0, 80));
 
 console.log('\n== Виджет ==');
-const settingsTab = $$('.tabbar__btn').find((b) => b.textContent.includes('Настройки'));
-settingsTab.click();
+$('.citybar__menu').click();
 await wait();
+ok(text().includes('Настройки'), '☰ открывает настройки');
 const widgetBtn = $$('.card--action').find((b) => b.textContent.includes('Виджет'));
 ok(!!widgetBtn, 'в настройках есть пункт «Виджет»');
 widgetBtn.click();
 await wait();
 ok(text().includes('Виджет на рабочем столе'), 'экран виджета открылся');
-$$('.plan-field__value')[0].click();
-await wait();
-typeSearch('Дрожжевой завод');
-const rowWidget = await waitFor(() => firstRow() && firstRow().textContent.includes('Дрожжевой завод') ? firstRow() : null);
-rowWidget.click();
-await wait();
-ok(text().includes('Направление') || text().includes('Маршрут'), 'после выбора остановки появились направление и маршрут');
-// Кнопка добавления видна ещё до выбора маршрута — иначе настройку легко
-// не закончить, и виджет остаётся с надписью «Настройте виджет».
-const saveBtnEarly = $$('.btn').find((b) => b.textContent.includes('Выберите остановку и маршрут'));
+ok(text().includes('1. Маршрут'), 'первый шаг — маршрут');
+// Кнопка добавления видна сразу и объясняет, чего не хватает.
+const saveBtnEarly = $$('.btn').find((b) => b.textContent.includes('Выберите маршрут, направление и остановку'));
 ok(!!saveBtnEarly, 'кнопка добавления видна сразу и объясняет, чего не хватает');
-const routeChips = $$('.chip-row .chip').filter((c) => !c.textContent.startsWith('к «'));
-ok(routeChips.length > 0, 'маршруты остановки показаны чипами', String(routeChips.length));
-routeChips[0].click();
+
+const tiles = await waitFor(() => ($$('.route-tile').length ? $$('.route-tile') : null));
+ok(!!tiles && tiles.length > 0, 'маршруты показаны плитками', String(tiles?.length));
+tiles[0].click();
 await wait();
-const activeChip = $$('.chip-row .chip').find((c) => c.classList.contains('chip--active') && !c.textContent.startsWith('к «'));
-ok(!!activeChip, 'маршрут выбирается чипом', activeChip?.textContent);
+ok(text().includes('2. Направление'), 'после маршрута — выбор направления');
+const dirChips = $$('.chip-row .chip').filter((c) => c.textContent.startsWith('к «'));
+ok(dirChips.length >= 1, 'направления подписаны конечными', dirChips.map((c) => c.textContent).join(' | '));
+dirChips[0].click();
+await wait();
+ok(text().includes('3. Остановка'), 'после направления — выбор остановки');
+const stopRows = await waitFor(() => ($$('.row--stop').length ? $$('.row--stop') : null));
+ok(!!stopRows, 'остановки маршрута показаны списком', String(stopRows?.length));
+stopRows[3].click();
+await wait();
 
 // Мост нативной части подменяем: проверяем, что настройка реально уходит в APK.
 let widgetConfig = null;
@@ -180,11 +189,13 @@ window.BusBusWidget = {
   current: () => '',
 };
 const saveBtn = $$('.btn').find((b) => b.textContent.includes('Добавить виджет'));
-ok(!!saveBtn, 'после выбора маршрута кнопка готова к нажатию');
+ok(!!saveBtn, 'после выбора остановки кнопка готова к нажатию');
 saveBtn.click();
 await wait();
 ok(!!widgetConfig, 'настройка ушла в нативную часть');
-ok(widgetConfig && widgetConfig.stop === 'Дрожжевой завод', 'в настройке правильная остановка', widgetConfig?.stop);
+ok(widgetConfig && !!widgetConfig.direction && !!widgetConfig.dirLabel, 'в настройке есть направление и конечная',
+  widgetConfig ? `${widgetConfig.direction}/${widgetConfig.dirLabel}` : '');
+ok(widgetConfig && !!widgetConfig.stop, 'в настройке есть остановка', widgetConfig?.stop);
 ok(widgetConfig && !!widgetConfig.routeNumber && !!widgetConfig.query, 'в настройке есть маршрут и запрос к порталу',
   widgetConfig ? `${widgetConfig.routeNumber}/${widgetConfig.query}` : '');
 ok(pinned === 1, 'приложение просит добавить виджет на стол', String(pinned));

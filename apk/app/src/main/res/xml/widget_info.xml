@@ -6,7 +6,7 @@
 <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
     android:description="@string/widget_description"
     android:initialLayout="@layout/widget_busbus"
-    android:minHeight="110dp"
+    android:minHeight="132dp"
     android:minWidth="180dp"
     android:previewLayout="@layout/widget_busbus"
     android:resizeMode="horizontal|vertical"

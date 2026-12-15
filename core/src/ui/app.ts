@@ -27,7 +27,7 @@ import {
   vehicleCard,
 } from './components';
 
-type Tab = 'routes' | 'stops' | 'settings';
+type Tab = 'routes' | 'plan' | 'stops' | 'settings';
 type View = 'list' | 'route' | 'vehicle' | 'board' | 'plan' | 'widget';
 
 export interface AppOptions {
@@ -79,10 +79,13 @@ export class BusApp {
   private planStatus: 'idle' | 'ready' | 'empty' = 'idle';
 
   /** Открытый выбор остановки (для «откуда», «куда» и виджета). */
-  private picker: { target: 'from' | 'to' | 'widget'; query: string; near: { status: 'idle' | 'locating' | 'ok' | 'error'; names: string[]; error?: string } } | null = null;
+  private picker: { target: 'from' | 'to'; query: string; near: { status: 'idle' | 'locating' | 'ok' | 'error'; names: string[]; error?: string } } | null = null;
 
   /** Настройка виджета: остановка, сторона, маршрут. */
-  private widgetCfg = { stop: '', regnum: null as number | null, routeId: '' };
+  private widgetCfg = { stop: '', regnum: null as number | null, routeId: '', direction: 'A' as 'A' | 'B' };
+  /** Фильтр списка маршрутов на экране виджета. */
+  private widgetKind: TransportKind | 'all' = 'all';
+  private widgetQuery = '';
 
   private refs: { root: HTMLElement; topbar: HTMLElement; sheet: HTMLElement; tabbar: HTMLElement } | null = null;
   /** Какой экран сейчас нарисован в листе — чтобы отличить обновление от перехода. */
@@ -171,6 +174,22 @@ export class BusApp {
     };
   }
 
+  /** Куда вернёт «Назад» из настроек: туда, откуда их открыли. */
+  private settingsReturnTab: Tab = 'routes';
+
+  /** Открыть настройки кнопкой ☰ (они больше не отдельная вкладка). */
+  private openSettings(): void {
+    if (this.tab !== 'settings') this.settingsReturnTab = this.tab;
+    this.tab = 'settings';
+    this.view = 'list';
+    this.board = null;
+    this.picker = null;
+    this.renderTabbar();
+    this.renderTopbar();
+    this.renderSheet();
+    this.pushScreen();
+  }
+
   /** Есть ли внутренний экран, на который вернёт «Назад». */
   private canGoBack(): boolean {
     if (this.picker) return true;
@@ -186,6 +205,7 @@ export class BusApp {
     if (this.view === 'plan') return 'plan';
     if (this.view === 'widget') return 'widget';
     if (this.tab === 'settings') return 'settings';
+    if (this.tab === 'plan') return 'plan';
     if (this.tab === 'stops') return this.board ? `board:${this.board.stopId}` : 'stops';
     if (this.view === 'vehicle') return `route:${this.selected.route?.id ?? ''}:vehicle`;
     if (this.view === 'route') return `route:${this.selected.route?.id ?? ''}`;
@@ -248,9 +268,21 @@ export class BusApp {
       this.backToRoutes(false);
       return;
     }
+    // Из настроек — туда, откуда их открыли; с остальных вкладок — на маршруты.
+    if (this.tab === 'settings') {
+      this.tab = this.settingsReturnTab === 'settings' ? 'routes' : this.settingsReturnTab;
+      this.board = null;
+      this.picker = null;
+      this.view = 'list';
+      this.renderTabbar();
+      this.renderTopbar();
+      this.renderSheet();
+      return;
+    }
     if (this.tab !== 'routes') {
       this.tab = 'routes';
       this.board = null;
+      this.picker = null;
       this.view = this.selected.route ? 'route' : 'list';
       this.renderTabbar();
       this.renderTopbar();
@@ -546,16 +578,33 @@ export class BusApp {
           h('span', { class: 'citybar__name' }, CITY.title),
         ),
         weatherBtn,
-        s.mode === 'demo' ? badge('демо', 'demo') : badge('онлайн', 'live'),
+        // Значок режима показываем только в демо: «онлайн» — это норма, и он
+        // занимал место, которое нужно кнопке меню.
+        s.mode === 'demo' ? badge('демо', 'demo') : null,
+        h(
+          'button',
+          {
+            class: `icon-btn citybar__menu${this.tab === 'settings' ? ' citybar__menu--active' : ''}`,
+            type: 'button',
+            title: 'Настройки',
+            'aria-label': 'Настройки',
+            onClick: () => (this.tab === 'settings' ? this.goBack() : this.openSettings()),
+          },
+          '☰',
+        ),
       ),
     );
-    this.refs.topbar.append(
-      h(
-        'div',
-        { class: 'searchbar' },
-        h('div', { class: 'searchbar__main' }, h('span', { class: 'searchbar__icon' }, '🔎'), search),
-      ),
-    );
+    // Поле поиска нужно только там, где что-то ищут: на «Как доехать» и в
+    // настройках оно пустое и только занимает экран.
+    if (this.tab !== 'plan' && this.tab !== 'settings') {
+      this.refs.topbar.append(
+        h(
+          'div',
+          { class: 'searchbar' },
+          h('div', { class: 'searchbar__main' }, h('span', { class: 'searchbar__icon' }, '🔎'), search),
+        ),
+      );
+    }
   }
 
   /**
@@ -589,10 +638,12 @@ export class BusApp {
 
   private renderTabbar(): void {
     if (!this.refs) return;
+    // «Настройки» больше не занимают вкладку: они открываются кнопкой ☰ в правом
+    // верхнем углу, а освободившееся место занял поиск поездки.
     const tabs: { id: Tab; icon: string; label: string }[] = [
       { id: 'routes', icon: '🚌', label: 'Маршруты' },
+      { id: 'plan', icon: '🧭', label: 'Как доехать' },
       { id: 'stops', icon: '🕓', label: 'Остановки' },
-      { id: 'settings', icon: '⚙️', label: 'Настройки' },
     ];
     clear(this.refs.tabbar);
     this.refs.tabbar.style.gridTemplateColumns = `repeat(${tabs.length}, 1fr)`;
@@ -654,6 +705,9 @@ export class BusApp {
         if (this.view === 'vehicle') this.refs.sheet.append(...this.renderVehiclePanel());
         else if (this.view === 'plan') this.refs.sheet.append(...this.renderPlanPanel());
         else this.refs.sheet.append(...(this.view === 'route' ? this.renderRoutePanel() : this.renderRoutesPanel()));
+        break;
+      case 'plan':
+        this.refs.sheet.append(...this.renderPlanPanel());
         break;
       case 'stops':
         this.refs.sheet.append(...(this.board ? this.renderBoardPanel() : this.renderStopsPanel()));
@@ -729,32 +783,6 @@ export class BusApp {
         this.renderSheet();
       }),
     );
-    // Поиск поездки «откуда → куда» живёт рядом со списком маршрутов: это тот
-    // же вопрос «на чём доехать», только заданный иначе.
-    body.append(
-      h(
-        'button',
-        {
-          class: 'card card--action',
-          type: 'button',
-          onClick: () => {
-            this.view = 'plan';
-            this.picker = null;
-            this.renderTopbar();
-            this.renderSheet();
-            this.pushScreen();
-          },
-        },
-        h('span', { class: 'card--action__icon' }, '🧭'),
-        h(
-          'span',
-          { class: 'row__grow' },
-          h('span', { class: 'row__title' }, 'Как доехать'),
-          h('span', { class: 'card__hint' }, 'Откуда и куда — покажу маршруты без пересадок и с пересадками'),
-        ),
-        h('span', { class: 'card--action__arrow' }, '›'),
-      ),
-    );
     if (favs.length && !q) {
       body.append(h('div', { class: 'section-title', style: { paddingTop: '6px' } }, 'Избранные'));
       body.append(h('div', { class: 'route-grid' }, ...favs.map((r) => routeTile(r, false, () => void this.selectRoute(r)))));
@@ -782,7 +810,7 @@ export class BusApp {
   // ---------- «Как доехать»: откуда и куда ----------
 
   /** Открыть выбор остановки: для «откуда», «куда» или виджета. */
-  private openPicker(target: 'from' | 'to' | 'widget'): void {
+  private openPicker(target: 'from' | 'to'): void {
     this.picker = { target, query: '', near: { status: 'idle', names: [] } };
     this.renderSheet();
     this.pushScreen();
@@ -893,7 +921,6 @@ export class BusApp {
       h(
         'div',
         { class: 'sheet__head' },
-        h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Назад', onClick: () => this.goBack() }, '‹'),
         h(
           'div',
           { class: 'row__grow' },
@@ -962,17 +989,13 @@ export class BusApp {
   /** Экран выбора остановки: поиск, «рядом со мной», избранные. */
   private renderPickerPanel(): HTMLElement[] {
     const picker = this.picker!;
-    const title = picker.target === 'from' ? 'Откуда' : picker.target === 'to' ? 'Куда' : 'Остановка для виджета';
-    const fromSearch = picker.target === 'widget' ? this.planFrom : picker.target === 'from' ? this.planFrom : this.planTo;
+    const title = picker.target === 'from' ? 'Откуда' : 'Куда';
+    const fromSearch = picker.target === 'from' ? this.planFrom : this.planTo;
     const s = this.store.get();
     const body = h('div', { class: 'sheet__body' });
     const select = (name: string) => {
       if (picker.target === 'from') this.planFrom = name;
-      else if (picker.target === 'to') this.planTo = name;
-      else {
-        this.widgetCfg = { stop: name, regnum: null, routeId: '' };
-        this.view = 'widget';
-      }
+      else this.planTo = name;
       this.picker = null;
       this.computePlan();
       this.renderSheet();
@@ -1127,17 +1150,14 @@ export class BusApp {
   }
 
   private renderWidgetPanel(): HTMLElement[] {
-    // Выбор остановки — тот же общий экран поиска, что и в «Как доехать».
-    if (this.picker) return this.renderPickerPanel();
     const cfg = this.widgetCfg;
-    const sides = cfg.stop ? krkStopSides(cfg.stop) : [];
-    let routesHere = this.widgetRoutes();
-    // Если на остановке всего один маршрут — выбираем его сами: иначе человек
-    // выбирает остановку, не видит кнопки и уходит, а виджет остаётся пустым.
-    if (cfg.stop && !cfg.routeId && routesHere.length === 1) {
-      this.widgetCfg = { ...cfg, routeId: routesHere[0].id };
-      routesHere = this.widgetRoutes();
-    }
+    const entry = cfg.routeId ? krkCatalogEntry(cfg.routeId) : undefined;
+    const dirKey = cfg.direction;
+    const dirStops = entry ? (entry.stops[dirKey] ?? []) : [];
+    const terminus = entry
+      ? (entry.directions?.[dirKey]?.last || dirStops[dirStops.length - 1]?.name || '')
+      : '';
+    const route = this.routes.find((r) => r.id === cfg.routeId);
     const saved = this.savedWidget();
     const body = h('div', { class: 'sheet__body' });
     const android = this.opts.platform === 'android';
@@ -1146,130 +1166,197 @@ export class BusApp {
       noteCard(
         '📌',
         'Виджет на рабочем столе',
-        'Выберите остановку, направление и маршрут — виджет покажет, через сколько минут подойдёт машина. Настройка нужна один раз.',
+        'Сначала маршрут и направление, потом остановка — виджет покажет, через сколько минут подойдёт машина.',
       ),
     );
 
-    const card = h('div', { class: 'card' });
-    card.append(
+    // ---- 1. Маршрут ----
+    const routeCard = h('div', { class: 'card' });
+    routeCard.append(h('div', { class: 'row__title' }, '1. Маршрут'));
+    const counts: Partial<Record<TransportKind, number>> = {};
+    for (const r of this.routes) counts[r.kind] = (counts[r.kind] ?? 0) + 1;
+    routeCard.append(
       h(
         'div',
-        { class: 'row__title' },
-        'Остановка',
-      ),
-      h(
-        'button',
-        { class: `plan-field__value${cfg.stop ? '' : ' plan-field__value--empty'}`, type: 'button', style: { marginTop: '8px' }, onClick: () => this.openPicker('widget') },
-        h('span', { class: 'row__grow' }, cfg.stop || 'Выберите остановку'),
-        h('span', { class: 'plan-field__arrow' }, '›'),
+        { style: { marginTop: '8px' } },
+        kindChips(this.widgetKind, counts, (k) => {
+          this.widgetKind = k;
+          this.renderSheet();
+        }),
       ),
     );
+    routeCard.append(
+      h(
+        'div',
+        { class: 'field', style: { margin: '8px 0 0' } },
+        h(
+          'input',
+          {
+            class: 'input',
+            type: 'search',
+            placeholder: 'Номер маршрута',
+            value: this.widgetQuery,
+            onInput: (e: Event) => {
+              this.widgetQuery = (e.target as HTMLInputElement).value;
+              this.renderSheet();
+              const again = this.refs?.sheet.querySelector<HTMLInputElement>('.widget-route-search input');
+              if (again) {
+                again.focus();
+                again.setSelectionRange(again.value.length, again.value.length);
+              }
+            },
+          },
+        ),
+      ),
+    );
+    const q = this.widgetQuery.trim().toLowerCase().replace(/\s+/g, '');
+    const routeList = this.routes.filter(
+      (r) => (this.widgetKind === 'all' || r.kind === this.widgetKind) && (!q || r.number.toLowerCase().includes(q)),
+    );
+    routeCard.append(
+      h(
+        'div',
+        { class: 'widget-route-search', style: { marginTop: '10px' } },
+        routeList.length
+          ? h(
+              'div',
+              { class: 'route-grid' },
+              ...routeList.map((r) =>
+                routeTile(r, r.id === cfg.routeId, () => {
+                  this.widgetCfg = { ...this.widgetCfg, routeId: r.id, stop: '', regnum: null };
+                  this.renderSheet();
+                }),
+              ),
+            )
+          : h('div', { class: 'card__hint' }, 'Ничего не нашлось — попробуйте другой номер.'),
+      ),
+    );
+    body.append(routeCard);
 
-    if (cfg.stop && sides.length > 1) {
-      card.append(h('div', { class: 'field__label', style: { marginTop: '12px' } }, 'Направление'));
+    // ---- 2. Направление (относительно конечных) ----
+    if (route) {
+      const dirCard = h('div', { class: 'card' });
+      dirCard.append(h('div', { class: 'row__title' }, '2. Направление'));
+      dirCard.append(
+        h('div', { class: 'card__hint', style: { marginTop: '4px' } }, 'Куда поедет машина — по конечной остановке направления.'),
+      );
       const row = h('div', { class: 'chip-row chip-row--wrap' });
-      for (const side of sides) {
-        const active = cfg.regnum === side.regnum;
+      for (const key of Object.keys(entry?.stops ?? {})) {
+        const list = entry!.stops[key] ?? [];
+        const last = entry!.directions?.[key]?.last || list[list.length - 1]?.name || '';
+        const first = entry!.directions?.[key]?.first || list[0]?.name || '';
+        const active = cfg.direction === key;
         row.append(
           h(
             'button',
             {
               class: `chip${active ? ' chip--active' : ''}`,
               type: 'button',
+              title: first ? `от «${first}»` : undefined,
               onClick: () => {
-                this.widgetCfg = { ...cfg, regnum: side.regnum, routeId: '' };
+                this.widgetCfg = { ...cfg, direction: key === 'B' ? 'B' : 'A', stop: '', regnum: null };
                 this.renderSheet();
               },
             },
-            side.label ? `к «${side.label}»` : `сторона ${side.regnum}`,
+            `к «${last}»`,
           ),
         );
       }
-      card.append(row);
-      card.append(h('div', { class: 'card__hint' }, 'Сторона — это куда поедет машина: выберите ту, где вы садитесь.'));
+      dirCard.append(row);
+      body.append(dirCard);
     }
 
-    if (cfg.stop) {
-      card.append(h('div', { class: 'field__label', style: { marginTop: '12px' } }, 'Маршрут'));
-      if (!routesHere.length) {
-        card.append(h('div', { class: 'card__hint' }, 'На этой остановке маршрутов не нашлось — выберите другую.'));
-      } else {
-        const row = h('div', { class: 'chip-row chip-row--wrap' });
-        for (const r of routesHere) {
-          const active = cfg.routeId === r.id;
-          row.append(
-            h(
-              'button',
-              {
-                class: `chip${active ? ' chip--active' : ''}`,
-                type: 'button',
-                onClick: () => {
-                  this.widgetCfg = { ...cfg, routeId: r.id };
-                  this.renderSheet();
-                },
-              },
-              h('span', { class: 'kind-dot', style: { background: KIND_COLOR[r.kind] } }),
-              r.number,
-            ),
-          );
-        }
-        card.append(row);
-      }
-    }
-
-    {
-      const route = this.routes.find((r) => r.id === cfg.routeId);
-      const side = sides.find((x) => x.regnum === cfg.regnum);
-      if (route) {
-        card.append(
-          h(
-            'div',
-            { class: 'card__hint', style: { marginTop: '10px' } },
-            `${KIND_LABEL[route.kind]} ${route.number} · ${cfg.stop}${side?.label ? ` · к «${side.label}»` : ''}`,
-          ),
-        );
-      }
-      // Кнопка видна всегда: пока маршрут не выбран, она объясняет, чего не
-      // хватает. Раньше она появлялась только после выбора маршрута, и настройку
-      // легко было не закончить — виджет потом показывал «Настройте виджет».
-      const ready = !!cfg.stop && !!cfg.routeId;
-      card.append(
+    // ---- 3. Остановка ----
+    if (route && dirStops.length) {
+      const stopCard = h('div', { class: 'card' });
+      stopCard.append(h('div', { class: 'row__title' }, '3. Остановка'));
+      stopCard.append(
         h(
-          'button',
-          {
-            class: `btn btn--block${ready ? '' : ' btn--disabled'}`,
-            type: 'button',
-            'aria-disabled': ready ? 'false' : 'true',
-            style: { marginTop: '12px' },
-            onClick: () => {
-              if (!ready) {
-                this.toast(!cfg.stop ? 'Сначала выберите остановку' : 'Теперь выберите маршрут');
-                return;
-              }
-              this.saveWidget();
-            },
-          },
-          ready ? 'Добавить виджет на рабочий стол' : 'Выберите остановку и маршрут',
+          'div',
+          { class: 'card__hint', style: { marginTop: '4px' } },
+          `Остановки маршрута ${route.number} в сторону «${terminus}».`,
         ),
       );
+      const list = h('div', { style: { marginTop: '6px' } });
+      dirStops.forEach((st, i) => {
+        const active = cfg.stop === st.name;
+        list.append(
+          h(
+            'button',
+            {
+              class: `row row--stop${active ? ' row--picked' : ''}`,
+              type: 'button',
+              onClick: () => {
+                this.widgetCfg = { ...cfg, stop: st.name, regnum: st.regnum ?? null };
+                this.renderSheet();
+              },
+            },
+            h(
+              'div',
+              { class: 'row__grow' },
+              h('div', { class: 'row__title row__title--clamp' }, st.name),
+              h('div', { class: 'row__sub' }, `остановка ${i + 1} из ${dirStops.length}`),
+            ),
+            active ? h('div', { class: 'row__value' }, '✓') : null,
+          ),
+        );
+      });
+      stopCard.append(list);
+      body.append(stopCard);
     }
 
+    // ---- Итог ----
+    const finalCard = h('div', { class: 'card' });
+    const ready = !!cfg.routeId && !!cfg.stop;
+    finalCard.append(
+      h(
+        'div',
+        { class: 'row__title' },
+        ready ? `${route?.number ?? ''} · ${cfg.stop}` : 'Что будет на виджете',
+      ),
+    );
+    finalCard.append(
+      h(
+        'div',
+        { class: 'card__hint', style: { marginTop: '4px' } },
+        ready
+          ? `Виджет: остановка «${cfg.stop}», направление к «${terminus}». Плюс погода и время.`
+          : 'Выберите маршрут, направление и остановку — кнопка ниже станет активной.',
+      ),
+    );
+    finalCard.append(
+      h(
+        'button',
+        {
+          class: `btn btn--block${ready ? '' : ' btn--disabled'}`,
+          type: 'button',
+          'aria-disabled': ready ? 'false' : 'true',
+          style: { marginTop: '12px' },
+          onClick: () => {
+            if (!ready) {
+              this.toast(!cfg.routeId ? 'Сначала выберите маршрут' : 'Теперь выберите остановку');
+              return;
+            }
+            this.saveWidget();
+          },
+        },
+        ready ? 'Добавить виджет на рабочий стол' : 'Выберите маршрут, направление и остановку',
+      ),
+    );
     const current = this.widgetSaved ?? saved;
     if (current) {
-      card.append(
-        h('div', { class: 'settings-note', style: { marginTop: '10px' } }, `Сохранено: ${current}`),
-      );
-      card.append(
+      finalCard.append(h('div', { class: 'settings-note', style: { marginTop: '10px' } }, `Сохранено: ${current}`));
+      finalCard.append(
         h(
           'div',
           { class: 'card__hint', style: { marginTop: '4px' } },
           android
-            ? 'Если виджета нет на столе: долгое нажатие на свободном месте → «Виджеты» → BusBus. Кнопка выше добавит его сразу.'
+            ? 'Виджет, который уже лежит на столе, обновится сам — заново добавлять не нужно.'
             : 'Настройка запомнится, когда откроете приложение для Android.',
         ),
       );
     }
-    body.append(card);
+    body.append(finalCard);
 
     if (!android) {
       body.append(
@@ -1286,7 +1373,12 @@ export class BusApp {
         'div',
         { class: 'sheet__head' },
         h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Назад', onClick: () => this.goBack() }, '‹'),
-        h('div', { class: 'row__grow' }, h('h2', { class: 'sheet__title' }, 'Виджет'), h('div', { class: 'sheet__sub' }, 'Остановка, направление, маршрут')),
+        h(
+          'div',
+          { class: 'row__grow' },
+          h('h2', { class: 'sheet__title' }, 'Виджет'),
+          h('div', { class: 'sheet__sub' }, 'Маршрут → направление → остановка'),
+        ),
       ),
       body,
     ];
@@ -1317,7 +1409,9 @@ export class BusApp {
     const cfg = this.widgetCfg;
     const route = this.routes.find((r) => r.id === cfg.routeId);
     if (!route || !cfg.stop) return;
-    const side = krkStopSides(cfg.stop).find((x) => x.regnum === cfg.regnum);
+    const entry = krkCatalogEntry(route.id);
+    const dirStops = entry?.stops[cfg.direction] ?? [];
+    const terminus = entry?.directions?.[cfg.direction]?.last || dirStops[dirStops.length - 1]?.name || '';
     const payload = {
       stop: cfg.stop,
       regnum: cfg.regnum,
@@ -1325,9 +1419,9 @@ export class BusApp {
       routeNumber: route.number,
       kind: route.kind,
       query: krkQueryOf(route.number, route.kind),
-      direction: 'A',
-      dirLabel: side?.label ?? '',
-      title: `${KIND_LABEL[route.kind]} ${route.number} · ${cfg.stop}`,
+      direction: cfg.direction,
+      dirLabel: terminus,
+      title: `${route.number} · ${cfg.stop}`,
     };
     const bridge = (window as unknown as { BusBusWidget?: { configure?: (json: string) => string; pin?: () => boolean } }).BusBusWidget;
     if (!bridge?.configure) {
@@ -1335,7 +1429,7 @@ export class BusApp {
       this.toast('Этот APK не умеет виджет — обновите приложение');
       return;
     }
-    const label = `${route.number} · ${cfg.stop}${side?.label ? ` · к «${side.label}»` : ''}`;
+    const label = `${route.number} · ${cfg.stop}${terminus ? ` · к «${terminus}»` : ''}`;
     try {
       const res = bridge.configure(JSON.stringify(payload));
       if (res && res !== 'ok') {
@@ -2218,7 +2312,20 @@ export class BusApp {
       ),
     );
     if (this.opts.extraSettings) body.append(...this.opts.extraSettings(this));
-    return [body];
+    return [
+      h(
+        'div',
+        { class: 'sheet__head' },
+        h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Назад', onClick: () => this.goBack() }, '‹'),
+        h(
+          'div',
+          { class: 'row__grow' },
+          h('h2', { class: 'sheet__title' }, 'Настройки'),
+          h('div', { class: 'sheet__sub' }, 'Данные, виджет, вид'),
+        ),
+      ),
+      body,
+    ];
   }
 
   // ---------- действия ----------

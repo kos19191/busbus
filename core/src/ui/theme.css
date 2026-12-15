@@ -1577,3 +1577,18 @@ a {
   opacity: 0.55;
   cursor: default;
 }
+
+/* Кнопка меню (☰) в плашке города: заменяет вкладку «Настройки». */
+.citybar__menu {
+  flex: none;
+  width: 34px;
+  min-width: 34px;
+  height: 34px;
+  padding: 0;
+  font-size: 17px;
+  color: var(--ink-2, var(--muted));
+}
+
+.citybar__menu--active {
+  color: var(--accent);
+}

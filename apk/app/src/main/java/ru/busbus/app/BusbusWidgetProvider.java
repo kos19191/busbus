@@ -24,14 +24,16 @@ import java.util.Calendar;
 /**
  * Виджет «когда подойдёт автобус».
  *
- * Настройку (остановка, направление, маршрут) задаёт приложение: экран
- * «Настройки → Виджет на рабочем столе» присылает готовые поля в
- * {@link #saveConfig}. Виджет только читает их и опрашивает портал.
+ * Настройку (маршрут, направление, остановка) задаёт приложение: экран
+ * «Настройки → Виджет на рабочем столе» сначала предлагает маршрут, потом
+ * направление относительно конечных, потом остановку — и присылает готовые
+ * поля в {@link #saveConfig}.
  *
  * Почему отдельный запрос, а не данные из WebView: виджет живёт на рабочем
  * столе и обновляется системой, когда приложение закрыто. Портал отдаёт ответ
  * одним JSON-запросом на маршрут (`action=getMarshData`), этого достаточно:
- * в ответе есть и прогноз времени на остановке, и серверное время.
+ * в ответе есть и прогноз времени на остановке, и серверное время. Погода —
+ * отдельный запрос к Open-Meteo, кэшируется на полчаса.
  *
  * Обновление: системное (Android не даёт чаще 30 минут), кнопка ⟳ на самом
  * виджете и обновление при открытии приложения. Фоновых опросов нет.
@@ -45,7 +47,13 @@ public class BusbusWidgetProvider extends AppWidgetProvider {
     static final String PREFS = "busbus_widget";
 
     private static final String PORTAL = "https://mu-kgt.ru/informing/wap/marsh/?m=";
+    private static final String WEATHER =
+            "https://api.open-meteo.com/v1/forecast?latitude=56.0106&longitude=92.8526"
+                    + "&current=temperature_2m,weather_code&timezone=Asia/Krasnoyarsk";
     private static final int TIMEOUT_MS = 15000;
+    /** Погода меняется медленно: чаще, чем раз в полчаса, за ней не ходим. */
+    private static final long WEATHER_TTL_MS = 30 * 60 * 1000L;
+
     /** Когда виджет последний раз ходил за прогнозом: чтобы не частить. */
     private static long lastRefreshAt = 0L;
 
@@ -78,6 +86,7 @@ public class BusbusWidgetProvider extends AppWidgetProvider {
                     .putString("query", query)
                     .putString("routeNumber", cfg.optString("routeNumber", ""))
                     .putString("kind", cfg.optString("kind", "bus"))
+                    .putString("direction", cfg.optString("direction", "A"))
                     .putString("dirLabel", cfg.optString("dirLabel", ""))
                     .putString("title", cfg.optString("title", ""))
                     .apply();
@@ -97,11 +106,18 @@ public class BusbusWidgetProvider extends AppWidgetProvider {
             out.put("stop", stop);
             out.put("routeNumber", sp.getString("routeNumber", ""));
             out.put("dirLabel", sp.getString("dirLabel", ""));
+            out.put("direction", sp.getString("direction", "A"));
             out.put("kind", sp.getString("kind", "bus"));
         } catch (Exception ignored) {
             return "";
         }
         return out.toString();
+    }
+
+    /** Обновить, только если прошло больше ageMs — для открытия приложения. */
+    static void refreshIfStale(Context context, long ageMs) {
+        if (System.currentTimeMillis() - lastRefreshAt < ageMs) return;
+        refreshAll(context);
     }
 
     /**
@@ -111,12 +127,6 @@ public class BusbusWidgetProvider extends AppWidgetProvider {
      * фоне и возврат в UI» он остаётся самым коротким решением без лишних
      * зависимостей — поэтому предупреждение гасим здесь.
      */
-    /** Обновить, только если прошло больше ageMs — для открытия приложения. */
-    static void refreshIfStale(Context context, long ageMs) {
-        if (System.currentTimeMillis() - lastRefreshAt < ageMs) return;
-        refreshAll(context);
-    }
-
     @SuppressWarnings("deprecation")
     static void refreshAll(Context context) {
         final Context app = context.getApplicationContext();
@@ -129,54 +139,57 @@ public class BusbusWidgetProvider extends AppWidgetProvider {
         final String stop = sp.getString("stop", "").trim();
         final String query = sp.getString("query", "").trim();
         if (stop.isEmpty() || query.isEmpty()) {
-            for (int id : ids) render(app, manager, id, "Настройте виджет", "Настройки → Виджет на рабочем столе", null);
+            for (int id : ids) {
+                render(app, manager, id, "Настройте виджет", "Настройки → Виджет на рабочем столе", null);
+            }
             return;
         }
         final int regnum = sp.getInt("regnum", 0);
+        final String direction = sp.getString("direction", "A");
         final String dirLabel = sp.getString("dirLabel", "");
         for (int id : ids) renderLoading(app, manager, id);
 
         final class Fetch extends AsyncTask<Void, Void, String[]> {
             @Override
             protected String[] doInBackground(Void... voids) {
+                String weather = weatherNow(app);
                 try {
-                    return fetchArrival(query, stop, regnum, dirLabel);
+                    String[] arrival = fetchArrival(query, stop, regnum, direction);
+                    return new String[]{arrival[0], arrival[1], weather, arrival[2]};
                 } catch (Exception e) {
-                    return new String[]{null, null, "Нет связи с порталом"};
+                    return new String[]{null, null, weather, "Нет связи с порталом"};
                 }
             }
 
             @Override
             protected void onPostExecute(String[] result) {
                 String time = result[0];
-                String error = result[2];
-                String sub = dirLabel.isEmpty() ? stop : "к «" + dirLabel + "»";
-                String note;
+                String error = result[3];
+                String weather = result[2];
+                String sub = result[1];
+                if (sub == null) sub = dirLabel.isEmpty() ? stop : "к «" + dirLabel + "»";
                 if (error != null) {
                     // Ошибку пишем мелким шрифтом внизу: крупная строка не
                     // должна превращаться в сообщение об ошибке вместо прогноза.
                     if (time == null) time = "—";
-                    note = error;
+                    sub = sub + " · " + error;
                 } else if (time == null) {
                     time = "нет прогноза";
-                    note = "обновлено " + nowHhmm();
-                } else {
-                    note = result[1];
                 }
-                for (int id : ids) {
-                    render(app, manager, id, time, sub, note);
-                }
+                for (int id : ids) render(app, manager, id, time, sub, weather);
             }
         }
         new Fetch().execute();
     }
 
     /**
-     * Запрос к порталу: ищем строку остановки в нужном направлении и берём
-     * прогноз прибытия (`st_arrive`) вместе с серверным временем (`forecast`).
-     * Возвращает {через сколько, подпись, ошибка}.
+     * Запрос к порталу: ищем строку своей остановки в нужном направлении и
+     * берём прогноз прибытия (`st_arrive`) вместе с серверным временем
+     * (`forecast`). Если в выбранном направлении остановки нет — смотрим другое.
+     *
+     * Возвращает {через сколько, «к «…» · в 14:32», ошибка}.
      */
-    private static String[] fetchArrival(String query, String stop, int regnum, String dirLabel) throws Exception {
+    private static String[] fetchArrival(String query, String stop, int regnum, String direction) throws Exception {
         String url = PORTAL + URLEncoder.encode(query, "UTF-8") + "&action=getMarshData";
         HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
         try {
@@ -199,45 +212,52 @@ public class BusbusWidgetProvider extends AppWidgetProvider {
             JSONObject tsLine = root.optJSONObject("ts_line");
             if (tsLine == null) return new String[]{null, null, "Портал не отдал остановки"};
 
-            String best = null;
-            String bestClock = null;
-            int bestDiff = Integer.MAX_VALUE;
-            for (String dir : new String[]{"A", "B"}) {
-                JSONArray rows = tsLine.optJSONArray(dir);
-                if (rows == null) continue;
-                for (int i = 0; i < rows.length(); i++) {
-                    JSONObject row = rows.optJSONObject(i);
-                    if (row == null || !"stop".equals(row.optString("obj"))) continue;
-                    String title = clean(row.optString("st_title", ""));
-                    if (!title.equals(stop)) continue;
-                    if (regnum != 0 && row.has("st_regnum") && row.optInt("st_regnum", 0) != regnum) continue;
-                    String next = nextStopName(rows, i);
-                    if (!dirLabel.isEmpty() && next != null && !next.equals(dirLabel) && !matchesSide(rows, i, regnum)) {
-                        continue;
-                    }
-                    String arrive = row.optString("st_arrive", "");
-                    Integer target = hhmm(arrive);
-                    if (target == null) continue;
-                    int diff = forecast == null ? 0 : target - forecast;
-                    if (forecast != null) {
-                        while (diff < -12 * 60) diff += 24 * 60;
-                        while (diff > 12 * 60) diff -= 24 * 60;
-                        if (diff < -2) continue; // уже прошёл
-                    }
-                    if (diff < bestDiff) {
-                        bestDiff = diff;
-                        best = arrive;
-                        bestClock = arrive;
-                    }
-                }
-            }
-            if (best == null) return new String[]{null, null, null};
-            int minutes = Math.max(0, bestDiff);
-            String human = minutes == 0 ? "на остановке" : (minutes == 1 ? "через 1 мин" : "через " + minutes + " мин");
-            return new String[]{human, "в " + bestClock + " · обновлено " + nowHhmm(), null};
+            String other = "B".equals(direction) ? "A" : "B";
+            String[] found = findArrival(tsLine, direction, stop, regnum, forecast);
+            if (found == null) found = findArrival(tsLine, other, stop, regnum, forecast);
+            if (found == null) return new String[]{null, null, null};
+            return new String[]{found[0], found[1], null};
         } finally {
             conn.disconnect();
         }
+    }
+
+    /** {«через N мин», «к «…» · в 14:32»} для одного направления или null. */
+    private static String[] findArrival(JSONObject tsLine, String dir, String stop, int regnum, Integer forecast) {
+        JSONArray rows = tsLine.optJSONArray(dir);
+        if (rows == null) return null;
+        String best = null;
+        String bestClock = null;
+        String bestNext = null;
+        int bestDiff = Integer.MAX_VALUE;
+        for (int i = 0; i < rows.length(); i++) {
+            JSONObject row = rows.optJSONObject(i);
+            if (row == null || !"stop".equals(row.optString("obj"))) continue;
+            String title = clean(row.optString("st_title", ""));
+            if (!title.equals(stop)) continue;
+            if (regnum != 0 && row.has("st_regnum") && row.optInt("st_regnum", 0) != regnum) continue;
+            String arrive = row.optString("st_arrive", "");
+            Integer target = hhmm(arrive);
+            if (target == null) continue;
+            int diff = 0;
+            if (forecast != null) {
+                diff = target - forecast;
+                while (diff < -12 * 60) diff += 24 * 60;
+                while (diff > 12 * 60) diff -= 24 * 60;
+                if (diff < -2) continue; // уже прошёл
+            }
+            if (diff < bestDiff) {
+                bestDiff = diff;
+                best = arrive;
+                bestClock = arrive;
+                bestNext = nextStopName(rows, i);
+            }
+        }
+        if (best == null) return null;
+        int minutes = Math.max(0, bestDiff);
+        String human = minutes == 0 ? "на остановке" : (minutes == 1 ? "через 1 мин" : "через " + minutes + " мин");
+        String sub = bestNext == null || bestNext.isEmpty() ? "в " + bestClock : "к «" + bestNext + "» · в " + bestClock;
+        return new String[]{human, sub};
     }
 
     /** Следующая остановка после строки i — по ней узнаём направление. */
@@ -253,11 +273,55 @@ public class BusbusWidgetProvider extends AppWidgetProvider {
         return null;
     }
 
-    /** Есть ли у строки остановки номер стороны, совпадающий с настройкой. */
-    private static boolean matchesSide(JSONArray rows, int index, int regnum) {
-        if (regnum == 0) return false;
-        JSONObject row = rows.optJSONObject(index);
-        return row != null && row.optInt("st_regnum", 0) == regnum;
+    /**
+     * Погода в Красноярске: «☁️ −13°». Кэш в настройках на полчаса, чтобы
+     * обновление виджета не тянуло лишний запрос каждый раз.
+     */
+    private static String weatherNow(Context context) {
+        SharedPreferences sp = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        String cached = sp.getString("weatherText", "");
+        long at = sp.getLong("weatherAt", 0);
+        if (!cached.isEmpty() && System.currentTimeMillis() - at < WEATHER_TTL_MS) return cached;
+        HttpURLConnection conn = null;
+        try {
+            conn = (HttpURLConnection) new URL(WEATHER).openConnection();
+            conn.setConnectTimeout(TIMEOUT_MS);
+            conn.setReadTimeout(TIMEOUT_MS);
+            conn.setRequestProperty("Accept", "application/json");
+            conn.setRequestProperty("User-Agent", "BusBus/" + BuildConfig.VERSION_NAME + " (widget)");
+            if (conn.getResponseCode() != 200) return cached;
+            StringBuilder sb = new StringBuilder();
+            BufferedReader reader = new BufferedReader(new InputStreamReader(conn.getInputStream(), "UTF-8"));
+            String line;
+            while ((line = reader.readLine()) != null) sb.append(line);
+            reader.close();
+            JSONObject current = new JSONObject(sb.toString()).optJSONObject("current");
+            if (current == null) return cached;
+            int temp = (int) Math.round(current.optDouble("temperature_2m", 0));
+            int code = current.optInt("weather_code", 0);
+            String text = weatherEmoji(code) + " " + (temp > 0 ? "+" + temp : String.valueOf(temp)) + "°";
+            sp.edit().putString("weatherText", text).putLong("weatherAt", System.currentTimeMillis()).apply();
+            return text;
+        } catch (Exception e) {
+            return cached;
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+
+    /** Код погоды WMO → значок. */
+    private static String weatherEmoji(int code) {
+        if (code == 0) return "☀️";
+        if (code <= 2) return "🌤";
+        if (code == 3) return "☁️";
+        if (code == 45 || code == 48) return "🌫";
+        if (code >= 51 && code <= 57) return "🌦";
+        if (code >= 61 && code <= 67) return "🌧";
+        if (code >= 71 && code <= 77) return "🌨";
+        if (code >= 80 && code <= 82) return "🌧";
+        if (code >= 85 && code <= 86) return "❄️";
+        if (code >= 95) return "⛈";
+        return "🌡";
     }
 
     private static String clean(String raw) {
@@ -284,20 +348,22 @@ public class BusbusWidgetProvider extends AppWidgetProvider {
     private static void renderLoading(Context context, AppWidgetManager manager, int id) {
         SharedPreferences sp = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         String title = sp.getString("title", "");
-        render(context, manager, id, "обновляю…", title.isEmpty() ? "BusBus" : title, null);
+        String dir = sp.getString("dirLabel", "");
+        render(context, manager, id, "обновляю…", dir.isEmpty() ? null : "к «" + dir + "»", null);
     }
 
     /** Собрать и отправить виджет. */
-    private static void render(Context context, AppWidgetManager manager, int id, String time, String sub, String note) {
+    private static void render(Context context, AppWidgetManager manager, int id,
+                               String time, String sub, String weather) {
         SharedPreferences sp = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         String title = sp.getString("title", "");
         if (title.isEmpty()) title = "BusBus · выберите остановку";
 
         RemoteViews views = new RemoteViews(context.getPackageName(), R.layout.widget_busbus);
-        views.setTextViewText(R.id.widget_time, time);
         views.setTextViewText(R.id.widget_title, title);
-        views.setTextViewText(R.id.widget_sub, sub == null ? "" : sub);
-        views.setTextViewText(R.id.widget_note, note == null ? "" : note);
+        views.setTextViewText(R.id.widget_time, time == null ? "—" : time);
+        views.setTextViewText(R.id.widget_dir, sub == null ? "" : sub);
+        views.setTextViewText(R.id.widget_weather, weather == null ? "" : weather);
 
         Intent open = new Intent(context, MainActivity.class);
         open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
