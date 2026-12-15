@@ -6,6 +6,7 @@ on:
     paths:
       - 'web/**'
       - 'core/**'
+      - 'mockups/**'
       - '.github/workflows/pages.yml'
 permissions:
   contents: write
@@ -33,6 +34,13 @@ jobs:
         run: |
           (cd core && npm ci --no-audit --no-fund)
           (cd web && npm ci --no-audit --no-fund && npm run build)
+      # Макет виджета — та же страница, что в песочнице: /mock/
+      - name: Attach widget mockup
+        run: |
+          mkdir -p web/dist/mock
+          cp mockups/widget-mock.html web/dist/mock/index.html
+          ls -l web/dist/mock/
+
       - name: Attach latest APK (if published by android workflow)
         continue-on-error: true
         env:
