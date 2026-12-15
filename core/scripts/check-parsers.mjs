@@ -24,7 +24,7 @@ const bundle = join(work, 'bundle.mjs');
 
 writeFileSync(
   entry,
-  `export { parseKrskPayload, krkKindOf, krkQueryOf } from '${join(root, 'core/src/transport/krsk.ts').replace(/\\/g, '/')}';
+  `export { parseKrskPayload, krkKindOf, krkQueryOf, KrskProvider, krkAllRoutes, krkStopsIndex, krkRoutesAtStop } from '${join(root, 'core/src/transport/krsk.ts').replace(/\\/g, '/')}';
 export { installAndroidBridge, isNativeHttp, setHttpImpl } from '${join(root, 'core/src/transport/http.ts').replace(/\\/g, '/')}';
 export { loadSnapshot, SnapshotProvider } from '${join(root, 'core/src/transport/snapshot.ts').replace(/\\/g, '/')}';
 export { DemoProvider } from '${join(root, 'core/src/data/demo.ts').replace(/\\/g, '/')}';
@@ -57,6 +57,10 @@ const {
   defaultRefreshSec,
   REFRESH_DEMO_SEC,
   REFRESH_LIVE_SEC,
+  KrskProvider,
+  krkAllRoutes,
+  krkStopsIndex,
+  krkRoutesAtStop,
 } = await import('file://' + bundle);
 
 let failures = 0;
@@ -460,6 +464,65 @@ const demo21 = demo['demos'].find((x) => x.route.number === '21' && x.route.kind
 const simsA = demo['sim'].filter((v) => v.demo === demo21 && v.direction === 'A');
 const positions = simsA.map((v) => v.pos / (demo21.legsA.reduce((a, b) => a + b, 0) || 1)).sort((a, b) => a - b);
 ok(positions[positions.length - 1] > 0.8, 'машины расходятся по всей длине линии', `крайняя на ${(positions[positions.length - 1] * 100).toFixed(0)}%`);
+
+
+// --- скорость: экран маршрута не должен заваливать портал запросами ---
+// Тап по остановке раньше опрашивал все 68 маршрутов города (десятки секунд),
+// а открытие маршрута — три запроса к одному и тому же адресу.
+const krkSampleText = readFileSync(join(root, 'core/src/data/krsk-sample.json'), 'utf8');
+let portalCalls = 0;
+setHttpImpl(async () => {
+  portalCalls++;
+  return { status: 200, text: krkSampleText, headers: {} };
+});
+const liveP = new KrskProvider();
+const routeForCache = krkAllRoutes().find((r) => r.number === '21' && r.kind === 'bus');
+
+portalCalls = 0;
+await Promise.all([liveP.routeStops(routeForCache, 'A'), liveP.vehicles(routeForCache), liveP.routeStops(routeForCache, 'A')]);
+ok(portalCalls === 1, 'открытие маршрута — один запрос к порталу', `запросов: ${portalCalls}`);
+
+portalCalls = 0;
+await Promise.all([liveP.vehicles(routeForCache), liveP.routeStops(routeForCache, 'B')]);
+ok(portalCalls === 0, 'смена направления не ходит в портал повторно', `запросов: ${portalCalls}`);
+
+liveP.invalidate();
+portalCalls = 0;
+await liveP.vehicles(routeForCache);
+ok(portalCalls === 1, 'кнопка «Обновить» сбрасывает кэш и идёт за свежими', `запросов: ${portalCalls}`);
+
+// остановка знает свои маршруты из каталога — без опроса всего города
+const boardStop = krkStopsIndex().find((s) => krkRoutesAtStop(s.name).length > 1) ?? krkStopsIndex()[0];
+const stopRoutes = krkRoutesAtStop(boardStop.name);
+ok(stopRoutes.length > 0 && stopRoutes.length < krkAllRoutes().length, 'маршруты остановки берутся из каталога', `${stopRoutes.length} из ${krkAllRoutes().length}`);
+
+const boardP = new KrskProvider();
+portalCalls = 0;
+await boardP.stopBoard({ id: boardStop.id, name: boardStop.name });
+ok(portalCalls === stopRoutes.length, 'табло опрашивает только свои маршруты, а не весь город', `запросов: ${portalCalls}, маршрутов у остановки: ${stopRoutes.length}`);
+
+portalCalls = 0;
+await boardP.stopBoard({ id: boardStop.id, name: boardStop.name });
+ok(portalCalls === 0, 'повторное открытие табло мгновенное — из кэша', `запросов: ${portalCalls}`);
+
+// остановки обеих сторон маршрута доступны и различаются
+const stopsSideA = await liveP.routeStops(routeForCache, 'A');
+const stopsSideB = await liveP.routeStops(routeForCache, 'B');
+ok(stopsSideA.length > 0 && stopsSideB.length > 0, 'остановки есть в обе стороны', `A: ${stopsSideA.length}, B: ${stopsSideB.length}`);
+ok(stopsSideA[0]?.name !== stopsSideB[0]?.name, 'списки сторон начинаются с разных остановок', `${stopsSideA[0]?.name} / ${stopsSideB[0]?.name}`);
+
+// дедлайн табло: медленный портал не держит экран
+const slowP = new KrskProvider({ boardDeadlineMs: 120, cacheTtlMs: 0 });
+setHttpImpl(async () => {
+  await new Promise((r) => setTimeout(r, 1000));
+  return { status: 200, text: krkSampleText, headers: {} };
+});
+const slowStop = krkStopsIndex().find((s) => krkRoutesAtStop(s.name).length > 4) ?? boardStop;
+const t0 = Date.now();
+const partial = await slowP.stopBoard({ id: slowStop.id, name: slowStop.name });
+const spent = Date.now() - t0;
+ok(spent < 900, 'табло отдаёт то, что успело прийти, не дожидаясь всех', `${spent} мс, прибытий ${partial.entries.length}`);
+setHttpImpl(async () => ({ status: 200, text: krkSampleText, headers: {} }));
 
 rmSync(work, { recursive: true, force: true });
 console.log(failures ? `\nПРОВАЛЕНО проверок: ${failures}` : '\nВсе проверки парсера пройдены');

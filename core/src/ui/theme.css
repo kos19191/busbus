@@ -778,31 +778,82 @@ a {
   padding: 4px 0 0;
 }
 
+.line__dir-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 4px 6px;
+}
+
+.line__dir-title {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.line__dir-hint {
+  font-size: 11.5px;
+  color: var(--muted);
+  opacity: 0.8;
+  text-align: right;
+}
+
 .line__directions {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 6px;
+  gap: 8px;
 }
 
 .line__dir {
-  min-height: 40px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-height: 52px;
   padding: 8px 10px;
   border-radius: 12px;
   background: var(--bg-elev);
   border: 1px solid var(--line);
   color: var(--muted);
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 600;
   text-align: left;
+}
+
+.line__dir-side {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: var(--muted);
+}
+
+.line__dir-name {
+  font-size: 12.5px;
+  line-height: 1.25;
+  color: var(--text);
+  /* Длинные названия конечных раньше обрезались в одну строку и обе кнопки
+     выглядели одинаково — теперь имя переносится, максимум две строки */
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  -webkit-box-orient: vertical;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .line__dir--active {
+  border-color: color-mix(in srgb, var(--accent) 65%, transparent);
+  background: color-mix(in srgb, var(--accent) 14%, var(--bg-elev));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 30%, transparent);
+}
+
+.line__dir--active .line__dir-side {
+  color: color-mix(in srgb, var(--accent) 85%, var(--text));
+}
+
+.line__dir--active .line__dir-name {
   color: var(--text);
-  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
-  background: color-mix(in srgb, var(--accent) 10%, var(--bg-elev));
 }
 
 .line__meta--warn {

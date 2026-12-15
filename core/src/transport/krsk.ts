@@ -121,8 +121,18 @@ export function krkAllRoutes(): Route[] {
   return KRK_CATALOG.routes.map(routeFromCatalog);
 }
 
+let catalogById: Map<string, KrkRouteCatalogEntry> | null = null;
+
+/**
+ * Каталог по идентификатору маршрута. Раньше здесь был линейный поиск по всем
+ * 68 маршрутам, а вызывается он на каждой перерисовке (табло остановки — по
+ * разу на маршрут). На слабом телефоне это давало заметные подтормаживания.
+ */
 export function krkCatalogEntry(id: string): KrkRouteCatalogEntry | undefined {
-  return KRK_CATALOG.routes.find((r) => `${r.kind}:${r.number}` === id);
+  if (!catalogById) {
+    catalogById = new Map(KRK_CATALOG.routes.map((r) => [`${r.kind}:${r.number}`, r]));
+  }
+  return catalogById.get(id);
 }
 
 /** Остановки маршрута по порядку — из каталога, сразу и без сети. */
@@ -157,6 +167,38 @@ export function krkStopsIndex(): Stop[] {
     }
   }
   return [...byName.values()].sort((a, b) => a.name.localeCompare(b.name, 'ru'));
+}
+
+/**
+ * Маршруты, которые проходят через остановку с таким названием.
+ *
+ * Нужен табло: раньше при открытии остановки с экрана маршрута список её
+ * маршрутов был неизвестен, и приложение опрашивало все 68 маршрутов города —
+ * это десятки секунд ожидания на мобильной сети. Каталог вшит в приложение,
+ * поэтому ответ можно взять локально и сразу.
+ */
+let stopRoutesIndex: Map<string, string[]> | null = null;
+
+export function krkRoutesAtStop(name: string): string[] {
+  if (!stopRoutesIndex) {
+    const map = new Map<string, string[]>();
+    for (const entry of KRK_CATALOG.routes) {
+      const routeId = `${entry.kind}:${entry.number}`;
+      const seen = new Set<string>();
+      for (const list of Object.values(entry.stops)) {
+        for (const stop of list) {
+          const key = stop.name.trim();
+          if (!key || seen.has(key)) continue;
+          seen.add(key);
+          const hit = map.get(key);
+          if (hit) hit.push(routeId);
+          else map.set(key, [routeId]);
+        }
+      }
+    }
+    stopRoutesIndex = map;
+  }
+  return stopRoutesIndex.get(name.trim()) ?? [];
 }
 
 export interface KrskParsedRoute {
@@ -324,8 +366,37 @@ export class KrskProvider implements TransitProvider {
   readonly label = 'Красноярскгортранс · онлайн';
   private opts: ProviderOptions;
 
+  /**
+   * Свежие ответы портала по маршрутам.
+   *
+   * Экран маршрута раньше запрашивал один и тот же адрес трижды (остановки при
+   * открытии, затем машины и снова остановки при обновлении), а автообновление
+   * удваивало это каждые 15 секунд. Портал на мобильной сети отвечает секунды,
+   * поэтому запросы складывались в очередь и приложение «зависало».
+   * Держим ответ TTL и отдаём его всем, кто спросит в этом окне; одинаковые
+   * одновременные запросы склеиваем в один.
+   */
+  private cache = new Map<string, { at: number; value: KrskParsedRoute }>();
+  private inflight = new Map<string, Promise<KrskParsedRoute>>();
+  /** Готовые табло остановок: повторный заход открывается мгновенно. */
+  private boardCache = new Map<string, { at: number; value: StopBoard }>();
+
+  private get boardTtl(): number {
+    return this.opts.boardTtlMs ?? 20_000;
+  }
+
   constructor(opts: ProviderOptions = {}) {
     this.opts = opts;
+  }
+
+  private get cacheTtl(): number {
+    return this.opts.cacheTtlMs ?? 4000;
+  }
+
+  invalidate(): void {
+    this.cache.clear();
+    this.inflight.clear();
+    this.boardCache.clear();
   }
 
   async routes(): Promise<Route[]> {
@@ -333,12 +404,28 @@ export class KrskProvider implements TransitProvider {
   }
 
   async fetchRaw(route: Route): Promise<KrskParsedRoute> {
+    const key = route.id || route.sourceId || route.number;
+    const hit = this.cache.get(key);
+    if (hit && Date.now() - hit.at < this.cacheTtl) return hit.value;
+    const running = this.inflight.get(key);
+    if (running) return running;
+
     const query = route.sourceId || krkQueryOf(route.number, route.kind);
     const url = `${KRK_BASE}/informing/wap/marsh/?m=${encodeURIComponent(query)}&action=getMarshData`;
-    const res = await httpGet(withProxy(url), { timeoutMs: this.opts.timeoutMs ?? 20_000 });
-    if (res.status !== 200) throw new Error(`getMarshData: HTTP ${res.status}`);
-    const raw = parseJsonLoose<KrkPayload>(res.text);
-    return parseKrskPayload(raw, query, route.kind);
+    const task = (async () => {
+      try {
+        const res = await httpGet(withProxy(url), { timeoutMs: this.opts.timeoutMs ?? 20_000 });
+        if (res.status !== 200) throw new Error(`getMarshData: HTTP ${res.status}`);
+        const raw = parseJsonLoose<KrkPayload>(res.text);
+        const parsed = parseKrskPayload(raw, query, route.kind);
+        this.cache.set(key, { at: Date.now(), value: parsed });
+        return parsed;
+      } finally {
+        this.inflight.delete(key);
+      }
+    })();
+    this.inflight.set(key, task);
+    return task;
   }
 
   async vehicles(route: Route): Promise<Vehicle[]> {
@@ -349,13 +436,25 @@ export class KrskProvider implements TransitProvider {
   /** Остановки маршрута офлайн; живой ответ может дополнить прогнозы. */
   async routeStops(route: Route, direction = 'A'): Promise<RouteStop[]> {
     const base = krkStaticStops(route.id, direction);
+    // Остановки и их порядок вшиты в каталог, а портал добавляет только
+    // прогнозы. Ждать портал ради списка нельзя: на медленной сети экран
+    // маршрута висел на скелетоне до 20 секунд. Отдаём каталог сразу, прогнозы
+    // подтянет следующее обновление (запрос продолжается в фоне и кэшируется).
+    const waitMs = this.opts.stopsDeadlineMs ?? 2500;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<null>((resolve) => {
+      timer = setTimeout(() => resolve(null), waitMs);
+    });
     try {
-      const parsed = await this.fetchRaw(route);
+      const parsed = await Promise.race([this.fetchRaw(route).catch(() => null), late]);
+      if (!parsed) return base;
       const live = parsed.stops[direction];
       if (!live?.length) return base;
       return live.map((s, i) => ({ ...base[i], ...s, name: s.name || base[i]?.name || '' }));
     } catch {
       return base;
+    } finally {
+      if (timer) clearTimeout(timer);
     }
   }
 
@@ -372,16 +471,40 @@ export class KrskProvider implements TransitProvider {
    * те же данные, что и экран маршрута, и не зависит от чужой HTML-разметки.
    */
   async stopBoard(stop: Stop): Promise<StopBoard> {
-    const routeIds = new Set(stop.routes ?? []);
+    const cached = this.boardCache.get(stop.name);
+    if (cached && Date.now() - cached.at < this.boardTtl) return cached.value;
+
+    // Маршруты остановки берём из каталога, а не опросом всего города: раньше
+    // при открытии остановки с экрана маршрута уходило 68 запросов и экран
+    // висел секундами. Если и в каталоге ничего нет — только тогда перебираем
+    // все маршруты.
+    const known = stop.routes?.length ? stop.routes : krkRoutesAtStop(stop.name);
+    const routeIds = new Set(known);
     const routes = krkAllRoutes().filter((r) => (routeIds.size ? routeIds.has(r.id) : true));
     const regnums = new Set((stop.regnums ?? []).map(String));
     const sameStop = (s: RouteStop) =>
       s.regnum !== undefined && regnums.size ? regnums.has(String(s.regnum)) : s.name === stop.name;
     const entries: StopBoardEntry[] = [];
     const BATCH = 4;
+    // Общий дедлайн: табло показывает то, что успело прийти. Иначе один
+    // медленный маршрут держал экран до своего таймаута в 20 секунд.
+    const deadline = Date.now() + (this.opts.boardDeadlineMs ?? 9000);
+    let timedOut = false;
     for (let i = 0; i < routes.length; i += BATCH) {
+      const left = deadline - Date.now();
+      if (left <= 0) { timedOut = true; break; }
       const chunk = routes.slice(i, i + BATCH);
-      const results = await Promise.allSettled(chunk.map((r) => this.fetchRaw(r)));
+      // Ждём партию не дольше остатка дедлайна: одна медленная машина не
+      // должна задерживать табло на свой полный таймаут.
+      const batch = Promise.allSettled(chunk.map((r) => this.fetchRaw(r)));
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const gate = new Promise<'late'>((resolve) => {
+        timer = setTimeout(() => resolve('late'), left);
+      });
+      const raced = await Promise.race([batch.then((r) => ({ r })), gate.then((g) => ({ g }))]);
+      if (timer) clearTimeout(timer);
+      if ('g' in raced) { timedOut = true; break; }
+      const results = raced.r;
       results.forEach((res, k) => {
         const route = chunk[k];
         if (res.status !== 'fulfilled') return;
@@ -404,7 +527,11 @@ export class KrskProvider implements TransitProvider {
       });
     }
     entries.sort((a, b) => a.minutes - b.minutes);
-    return { stopId: stop.id, stopName: stop.name, entries: entries.slice(0, 24), fetchedAt: Date.now() };
+    const board: StopBoard = { stopId: stop.id, stopName: stop.name, entries: entries.slice(0, 24), fetchedAt: Date.now() };
+    // Неполное табло (упёрлись в дедлайн) не кэшируем: следующий заход должен
+    // попробовать добрать остальные маршруты.
+    if (!timedOut) this.boardCache.set(stop.name, { at: Date.now(), value: board });
+    return board;
   }
 }
 

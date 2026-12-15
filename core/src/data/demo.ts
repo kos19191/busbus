@@ -174,6 +174,15 @@ export class DemoProvider implements TransitProvider {
     this.forceSim = false;
   }
 
+  /**
+   * Кнопка «Обновить» в демо должна сходить за новыми данными, а не получить
+   * кэш зеркала: демо показывает то же, что живой режим, и обновляться должно
+   * так же.
+   */
+  invalidate(): void {
+    this.mirror?.invalidate?.();
+  }
+
   /** Принудительно включить симуляцию (кнопка «Перезапустить демо»). */
   useSimulation(): void {
     this.forceSim = true;

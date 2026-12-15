@@ -114,22 +114,38 @@ export function lineView(opts: LineViewOptions): HTMLElement {
   const { stops, vehicles, direction, directionCount, onDirection, onStop, onVehicle, selectedVehicleId, to, dirFrom, dirTo } = opts;
   const root = h('div', { class: 'line' });
 
-  // Переключатель направления
+  // Переключатель направления. Раньше это были две подписи вроде
+  // «→ Парк «При…» с обрезкой по одной строке — их принимали за заголовок и не
+  // находили, как посмотреть остановки в обратную сторону. Теперь это явно
+  // переключатель: подпись «Направление» и две кнопки с конечными остановками.
   root.append(
     h(
       'div',
-      { class: 'line__directions' },
-      ...[0, 1].map((i) =>
-        h(
+      { class: 'line__dir-head' },
+      h('span', { class: 'line__dir-title' }, 'Направление'),
+      h('span', { class: 'line__dir-hint' }, 'меняет и остановки, и машины'),
+    ),
+    h(
+      'div',
+      { class: 'line__directions', role: 'tablist' },
+      ...[0, 1].map((i) => {
+        const dir: 'A' | 'B' = i === 0 ? 'A' : 'B';
+        const active = direction === dir;
+        const name = (i === 0 ? dirTo : dirFrom) || to;
+        return h(
           'button',
           {
-            class: `line__dir${direction === (i === 0 ? 'A' : 'B') ? ' line__dir--active' : ''}`,
+            class: `line__dir${active ? ' line__dir--active' : ''}`,
             type: 'button',
-            onClick: () => onDirection(i === 0 ? 'A' : 'B'),
+            role: 'tab',
+            'aria-selected': active ? 'true' : 'false',
+            title: name,
+            onClick: () => onDirection(dir),
           },
-          i === 0 ? `→ ${dirTo || to}` : `← ${dirFrom || to}`,
-        ),
-      ),
+          h('span', { class: 'line__dir-side' }, i === 0 ? '→ туда' : '← обратно'),
+          h('span', { class: 'line__dir-name' }, name),
+        );
+      }),
     ),
   );
 

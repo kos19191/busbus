@@ -215,7 +215,15 @@ export class BusApp {
   }
 
   /** Открыть маршрут: список остановок + машины на линии. */
+  /** Открытие маршрута: повторный тап по той же карточке ничего не дублирует. */
+  private openingRoute: string | null = null;
+
   async selectRoute(route: Route): Promise<void> {
+    // Двойной тап по маршруту запускал вторую загрузку поверх первой: два
+    // запроса к порталу и два автообновления, экран «зависал».
+    const key = `${route.id}:${Date.now() >> 10}`;
+    if (this.openingRoute === key) return;
+    this.openingRoute = key;
     this.store.pushRecent(route.id);
     this.selected = { ...this.selected, route, status: 'loading', error: undefined };
     this.view = 'route';
@@ -232,7 +240,11 @@ export class BusApp {
     this.renderSheet();
     this.pushScreen();
     void this.loadStops(route);
-    await this.refresh(true);
+    try {
+      await this.refresh(true);
+    } finally {
+      this.openingRoute = null;
+    }
     this.startPolling();
   }
 
@@ -242,7 +254,12 @@ export class BusApp {
 
   private async loadStops(route: Route): Promise<void> {
     const direction = this.direction;
-    this.stopsLoading = true;
+    // Список остановок вшит в каталог: показываем его сразу, не дожидаясь
+    // портала. Иначе на медленной сети экран маршрута стоял со скелетоном,
+    // хотя порядок остановок уже известен.
+    const catalog = krkStaticStops(route.id, direction);
+    if (catalog.length) this.stops = catalog;
+    this.stopsLoading = !catalog.length;
     this.renderSheet();
     try {
       const stops = await this.provider.routeStops(route, direction);
@@ -256,15 +273,21 @@ export class BusApp {
   }
 
   /** Свежие машины маршрута (опрос раз в 15 секунд на живом источнике). */
+  /** Запрос уже в пути — новый тик автообновления ждёт, а не наслаивается. */
+  /** Номер текущего запроса: ответ устаревшего запроса не должен перебивать свежий. */
+  private refreshSeq = 0;
+
   async refresh(force = false): Promise<void> {
     const route = this.currentRoute();
     if (!route) return;
+    const seq = ++this.refreshSeq;
     if (force) {
       // Кнопка «Обновить» должна сходить за новыми данными, а не показать кэш
       this.provider.invalidate?.();
       this.vehiclesStatus = 'loading';
       this.renderSheet();
     }
+    const fresh = () => seq === this.refreshSeq;
     try {
       // Остановки с прогнозами тоже освежаем: иначе время прибытия «замерзает»
       // на моменте открытия маршрута, хотя машины уже уехали.
@@ -272,8 +295,10 @@ export class BusApp {
         this.provider.vehicles(route),
         this.provider.routeStops(route, this.direction).catch(() => null),
       ]);
-      // Пока грузили, пользователь мог переключить направление — старые
-      // остановки чужой стороны не подставляем
+      // Пока грузили, могли открыть другой маршрут или нажать ⟳: ответ
+      // устаревшего запроса не подставляем, иначе экран мигал старыми данными.
+      if (!fresh()) return;
+      // Остановки чужой стороны тоже не подставляем
       if (stops && stops.length && route.id === this.selected.route?.id) this.stops = stops;
       this.vehicles = vehicles;
       this.vehiclesStatus = 'ok';
@@ -286,6 +311,7 @@ export class BusApp {
         this.selectedVehicleId = null;
       }
     } catch (e) {
+      if (!fresh()) return;
       this.vehiclesStatus = 'error';
       this.vehiclesError = (e as Error).message;
     }
