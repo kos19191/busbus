@@ -410,6 +410,7 @@ export class DemoProvider implements TransitProvider {
             minutes,
             time: `${String(Math.floor(target / 60) % 24).padStart(2, '0')}:${String(target % 60).padStart(2, '0')}`,
             dir,
+            side: list[index]?.regnum,
             direction: list[list.length - 1]?.name,
             // Как и в живом табло: следующая остановка показывает, куда поедет
             // машина. На конечной её нет.

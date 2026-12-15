@@ -336,6 +336,55 @@ export function stopBoardView(board: StopBoard, onRoute?: (routeId: string) => v
   );
 }
 
+/**
+ * Переключатель стороны остановки.
+ *
+ * Одна и та же остановка стоит на двух сторонах улицы, и табло раньше мешало
+ * их в один список: человек видел и те машины, что подойдут к нему, и те, что
+ * уедут с противоположной стороны. Здесь выбирается сторона — тем же
+ * элементом, что направления на экране маршрута.
+ */
+export function stopSideSwitch(
+  sides: { regnum: number; label: string; count: number }[],
+  active: number | null,
+  onPick: (regnum: number) => void,
+): HTMLElement {
+  return h(
+    'div',
+    { class: 'board-side' },
+    h(
+      'div',
+      { class: 'line__dir-head' },
+      h('span', { class: 'line__dir-title' }, 'Сторона остановки'),
+      h('span', { class: 'line__dir-hint' }, 'выберите, где вы стоите'),
+    ),
+    h(
+      'div',
+      { class: 'line__directions', role: 'tablist' },
+      ...sides.map((side) => {
+        const isActive = active === side.regnum;
+        return h(
+          'button',
+          {
+            class: `line__dir${isActive ? ' line__dir--active' : ''}`,
+            type: 'button',
+            role: 'tab',
+            'aria-selected': isActive ? 'true' : 'false',
+            title: side.label,
+            onClick: () => onPick(side.regnum),
+          },
+          h(
+            'span',
+            { class: 'line__dir-side' },
+            `→ ${side.count} ${plural(side.count, 'прибытие', 'прибытия', 'прибытий')}`,
+          ),
+          h('span', { class: 'line__dir-name' }, side.label || 'название неизвестно'),
+        );
+      }),
+    ),
+  );
+}
+
 export function stopRow(stop: Stop, onClick: () => void): HTMLElement {
   return h(
     'button',

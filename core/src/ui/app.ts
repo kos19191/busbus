@@ -3,7 +3,7 @@ import { createProvider, resetDemo, resumeDemo } from '../transport';
 import { setProxy } from '../transport/http';
 import type { DataMode, Route, RouteStop, Stop, StopBoard, TransportKind, Vehicle } from '../transport/types';
 import { CITY, KIND_COLOR, KIND_LABEL } from '../transport/types';
-import { krkCatalogEntry, krkStaticStops } from '../transport/krsk';
+import { krkCatalogEntry, krkStaticStops, krkStopSides } from '../transport/krsk';
 import { Store, defaultRefreshSec, normalizeRefreshSec, type SelectionState } from './store';
 import { h, clear } from './dom';
 import { alertDialog } from './dialogs';
@@ -17,6 +17,7 @@ import {
   routeTile,
   stopBoardView,
   stopRow,
+  stopSideSwitch,
   vehicleCard,
 } from './components';
 
@@ -782,6 +783,9 @@ export class BusApp {
     return [body];
   }
 
+  /** Выбранная сторона остановки (номер точки в реестре портала). */
+  private boardSide: number | null = null;
+
   private async openStopBoard(stop: RouteStop | Stop): Promise<void> {
     const name = stop.name;
     const full: Stop | undefined = 'routes' in stop
@@ -792,6 +796,8 @@ export class BusApp {
     this.tab = 'stops';
     this.renderTabbar();
     this.board = { stopId: full.id, stopName: full.name, entries: [], fetchedAt: Date.now() };
+    // Каждое открытие начинается с той стороны, куда раньше придёт машина
+    this.boardSide = null;
     this.boardLoading = true;
     this.renderTopbar();
     this.renderSheet();
@@ -813,18 +819,62 @@ export class BusApp {
       return !!entry && Object.values(entry.stops).some((list) => list.some((s) => s.name === board.stopName));
     });
     const body = h('div', { class: 'sheet__body' });
+    let sideLabel: string | undefined;
     if (this.boardLoading) {
       body.append(h('div', { class: 'skeleton', style: { margin: '10px 4px' } }), h('div', { class: 'skeleton', style: { margin: '10px 4px', width: '70%' } }));
     } else {
-      body.append(stopBoardView(board, (routeId) => {
+      // Сторона остановки: табло показывает только ту, где стоит человек.
+      // Стороны различаем по номеру точки в реестре портала, а подписываем
+      // типовой следующей остановкой — «ул. Сергея Лазо» против «3-й микрорайон».
+      const sides = krkStopSides(board.stopName);
+      const counts = new Map<number, number>();
+      for (const e of board.entries) {
+        if (e.side !== undefined) counts.set(e.side, (counts.get(e.side) ?? 0) + 1);
+      }
+      // Показываем все стороны остановки, даже если на них пока никто не едет:
+      // иначе человек не найдёт свою сторону и решит, что табло врёт
+      const tabs = sides.slice().sort((a, b) => (counts.get(b.regnum) ?? 0) - (counts.get(a.regnum) ?? 0));
+      // Переключатель имеет смысл, только если стороны различимы по подписи
+      const distinct = new Set(tabs.map((side) => side.label)).size === tabs.length;
+      const showSwitch = tabs.length > 1 && distinct;
+      const soonest = board.entries.find((e) => e.side !== undefined)?.side;
+      const activeSide = showSwitch
+        ? (tabs.some((t) => t.regnum === this.boardSide) ? this.boardSide : soonest ?? tabs[0].regnum)
+        : null;
+      if (showSwitch) {
+        body.append(
+          stopSideSwitch(
+            tabs.map((side) => ({ regnum: side.regnum, label: side.label, count: counts.get(side.regnum) ?? 0 })),
+            activeSide,
+            (regnum) => {
+              if (this.boardSide === regnum) return;
+              this.boardSide = regnum;
+              this.renderSheet();
+            },
+          ),
+        );
+      }
+      // Прибытия без распознанной стороны не прячем: лучше показать лишнее,
+      // чем скрыть машину, которая на самом деле подходит
+      const shown = showSwitch
+        ? board.entries.filter((e) => e.side === undefined || e.side === activeSide)
+        : board.entries;
+      const activeTab = tabs.find((side) => side.regnum === activeSide);
+      sideLabel = activeTab?.label;
+      const demoHint = 'На этой остановке пока нет машин в симуляции — ниже маршруты, которые через неё ходят.';
+      const emptyHint =
+        showSwitch && activeTab
+          ? `На эту сторону сейчас ничего не едет. Выберите другую сторону выше — там ${board.entries.length} ${plural(board.entries.length, 'прибытие', 'прибытия', 'прибытий')}.`
+          : this.store.get().mode === 'demo' && !this.demoMirrors()
+            ? demoHint
+            : 'Прогнозы появляются с первыми машинами — обычно к 5–6 утра. Ниже — маршруты через остановку.';
+      body.append(stopBoardView({ ...board, entries: shown }, (routeId) => {
         const route = this.routes.find((r) => r.id === routeId);
         if (route) {
           this.board = null;
           void this.selectRoute(route);
         }
-      }, this.store.get().mode === 'demo' && !this.demoMirrors()
-        ? 'На этой остановке пока нет машин в симуляции — ниже маршруты, которые через неё ходят.'
-        : 'Прогнозы появляются с первыми машинами — обычно к 5–6 утра. Ниже — маршруты через остановку.'));
+      }, emptyHint));
     }
     if (routesHere.length) {
       body.append(h('div', { class: 'section-title' }, 'Маршруты через остановку'));
@@ -842,7 +892,12 @@ export class BusApp {
         'div',
         { class: 'sheet__head' },
         h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Назад', onClick: () => this.goBack() }, '‹'),
-        h('div', { class: 'row__grow' }, h('h2', { class: 'sheet__title' }, board.stopName), h('div', { class: 'sheet__sub' }, 'Остановочное табло')),
+        h(
+          'div',
+          { class: 'row__grow' },
+          h('h2', { class: 'sheet__title' }, board.stopName),
+          h('div', { class: 'sheet__sub' }, sideLabel ? `Табло · в сторону ${sideLabel}` : 'Остановочное табло'),
+        ),
       ),
       body,
     ];

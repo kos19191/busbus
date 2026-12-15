@@ -24,7 +24,7 @@ const bundle = join(work, 'bundle.mjs');
 
 writeFileSync(
   entry,
-  `export { parseKrskPayload, krkKindOf, krkQueryOf, KrskProvider, krkAllRoutes, krkStopsIndex, krkRoutesAtStop } from '${join(root, 'core/src/transport/krsk.ts').replace(/\\/g, '/')}';
+  `export { parseKrskPayload, krkKindOf, krkQueryOf, KrskProvider, krkAllRoutes, krkStopsIndex, krkRoutesAtStop, krkStopSides } from '${join(root, 'core/src/transport/krsk.ts').replace(/\\/g, '/')}';
 export { installAndroidBridge, isNativeHttp, setHttpImpl } from '${join(root, 'core/src/transport/http.ts').replace(/\\/g, '/')}';
 export { loadSnapshot, SnapshotProvider } from '${join(root, 'core/src/transport/snapshot.ts').replace(/\\/g, '/')}';
 export { DemoProvider } from '${join(root, 'core/src/data/demo.ts').replace(/\\/g, '/')}';
@@ -61,6 +61,7 @@ const {
   krkAllRoutes,
   krkStopsIndex,
   krkRoutesAtStop,
+  krkStopSides,
 } = await import('file://' + bundle);
 
 let failures = 0;
@@ -564,6 +565,75 @@ setHttpImpl(async () => ({ status: 200, text: JSON.stringify(boardPayload), head
 const lastP = new KrskProvider();
 const lastBoard = await lastP.stopBoard({ id: 'stop:ЛДК', name: 'ЛДК' });
 ok(lastBoard.entries.every((e) => e.dir !== 'B' || !e.nextStop), 'на конечной «следующей» нет, а не пустая строка');
+setHttpImpl(async () => ({ status: 200, text: krkSampleText, headers: {} }));
+
+
+// --- стороны остановки: табло показывает ту, где стоит человек ---
+// Одна остановка стоит на двух сторонах улицы, у портала это разные номера
+// (st_regnum). Раньше табло мешало обе стороны в один список.
+const sidePayload = {
+  forecast: '12:00',
+  directions: {
+    A: { first: 'ЛДК', last: 'мкрн. Солнечный (конечная)' },
+    B: { first: 'мкрн. Солнечный (конечная)', last: 'ЛДК' },
+  },
+  ts_line: {
+    A: [
+      { obj: 'stop', st_title: 'ЛДК', st_regnum: 690, st_arrive: '11:58' },
+      { obj: 'stop', st_title: 'Дворец труда', st_regnum: 691, st_arrive: '12:02' },
+      { obj: 'stop', st_title: 'Красная площадь', st_regnum: 700, st_arrive: '12:05' },
+      { obj: 'stop', st_title: 'мкрн. Солнечный (конечная)', st_regnum: 800, st_arrive: '12:20' },
+    ],
+    B: [
+      { obj: 'stop', st_title: 'мкрн. Солнечный (конечная)', st_regnum: 800, st_arrive: '11:59' },
+      { obj: 'stop', st_title: 'Красная площадь', st_regnum: 701, st_arrive: '12:10' },
+      { obj: 'stop', st_title: 'Дворец труда', st_regnum: 690, st_arrive: '12:13' },
+      { obj: 'stop', st_title: 'ЛДК', st_regnum: 691, st_arrive: '12:17' },
+    ],
+  },
+};
+setHttpImpl(async () => ({ status: 200, text: JSON.stringify(sidePayload), headers: {} }));
+const sidesP = new KrskProvider();
+const sideBoard = await sidesP.stopBoard({ id: 'stop:Дворец труда', name: 'Дворец труда' });
+const sideIds = new Set(sideBoard.entries.map((e) => e.side).filter((s) => s !== undefined));
+ok(sideBoard.entries.every((e) => e.side !== undefined), 'у каждого прибытия известна сторона остановки');
+ok(sideIds.size === 2, 'стороны различаются номером точки в реестре', [...sideIds].join(', '));
+
+const catalogSides = krkStopSides('Дворец труда');
+ok(catalogSides.length === 2, 'у «Дворца труда» две стороны', String(catalogSides.length));
+ok(
+  catalogSides.every((s) => sideIds.has(s.regnum)),
+  'номера сторон совпадают с ответом портала',
+  catalogSides.map((s) => s.regnum).join(', '),
+);
+ok(
+  new Set(catalogSides.map((s) => s.label)).size === 2,
+  'подписи сторон различаются — по ним и выбирать',
+  catalogSides.map((s) => s.label).join(' / '),
+);
+
+// фильтрация: выбранная сторона показывает только свои прибытия
+for (const side of catalogSides) {
+  const shown = sideBoard.entries.filter((e) => e.side === undefined || e.side === side.regnum);
+  ok(shown.every((e) => e.side === side.regnum), `сторона «${side.label}» показывает только свои прибытия`);
+  ok(shown.length < sideBoard.entries.length, `сторона «${side.label}» не дублирует другую`);
+}
+
+// подписи сторон по всему каталогу: должны различаться и не тащить внутренние id
+const sideNames = new Set();
+for (const r of krkAllRoutes()) for (const dir of ['A', 'B']) for (const st of krkStopsIndex()) sideNames.add(st.name);
+let sideStops = 0;
+let sideDistinct = 0;
+let sideDirty = 0;
+for (const name of sideNames) {
+  const list = krkStopSides(name);
+  if (list.length < 2) continue;
+  sideStops++;
+  if (new Set(list.map((s) => s.label)).size === list.length) sideDistinct++;
+  if (list.some((s) => s.label.includes(':'))) sideDirty++;
+}
+ok(sideDirty === 0, 'в подписях сторон нет служебных id маршрутов');
+ok(sideDistinct / sideStops > 0.95, 'подписи сторон различимы почти везде', `${sideDistinct} из ${sideStops}`);
 setHttpImpl(async () => ({ status: 200, text: krkSampleText, headers: {} }));
 
 rmSync(work, { recursive: true, force: true });

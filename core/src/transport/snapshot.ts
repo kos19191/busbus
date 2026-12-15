@@ -171,6 +171,7 @@ export class SnapshotProvider implements TransitProvider {
             minutes: hit.eta.minutes,
             time: hit.eta.time,
             dir,
+            side: hit.regnum,
             // Конечная этого направления — последняя остановка в списке
             direction: list[list.length - 1]?.name,
             nextStop: next,

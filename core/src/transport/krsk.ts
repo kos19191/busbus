@@ -169,6 +169,90 @@ export function krkStopsIndex(): Stop[] {
   return [...byName.values()].sort((a, b) => a.name.localeCompare(b.name, 'ru'));
 }
 
+/** Сторона остановки: физическая точка высадки с портальным номером. */
+export interface KrkStopSide {
+  /** Номер остановки в реестре портала — он же отличает сторону улицы */
+  regnum: number;
+  /** Как сторона узнаётся: типовая следующая остановка на пути */
+  label: string;
+  /** Типовая конечная этой стороны — запасная подпись, если следующая совпала */
+  terminus?: string;
+  /** Маршруты, которые останавливаются на этой стороне */
+  routes: string[];
+}
+
+let stopSidesIndex: Map<string, KrkStopSide[]> | null = null;
+
+/**
+ * Стороны остановки по названию.
+ *
+ * В реестре портала одна и та же остановка на разных сторонах улицы идёт под
+ * разными номерами (`st_regnum`), причём номер один и тот же у всех маршрутов
+ * этой стороны. Поэтому сторона — это regnum. Подписываем её типовой следующей
+ * остановкой: «к ул. Сергея Лазо» против «к 3-му микрорайону» — по ней человек
+ * и понимает, на какой стороне он стоит.
+ */
+export function krkStopSides(name: string): KrkStopSide[] {
+  if (!stopSidesIndex) {
+    const map = new Map<string, Map<number, { next: Map<string, number>; terminus: Map<string, number>; routes: Set<string> }>>();
+    for (const entry of KRK_CATALOG.routes) {
+      const routeId = `${entry.kind}:${entry.number}`;
+      for (const list of Object.values(entry.stops)) {
+        for (let i = 0; i < list.length; i++) {
+          const stop = list[i];
+          const key = stop.name.trim();
+          if (!key || stop.regnum === undefined) continue;
+          let sides = map.get(key);
+          if (!sides) map.set(key, (sides = new Map()));
+          let side = sides.get(stop.regnum);
+          if (!side) sides.set(stop.regnum, (side = { next: new Map(), terminus: new Map(), routes: new Set() }));
+          side.routes.add(routeId);
+          const next = list[i + 1]?.name?.trim();
+          if (next) side.next.set(next, (side.next.get(next) ?? 0) + 1);
+          const terminus = list[list.length - 1]?.name?.trim();
+          if (terminus) side.terminus.set(terminus, (side.terminus.get(terminus) ?? 0) + 1);
+        }
+      }
+    }
+    const topOf = (counts: Map<string, number>): string =>
+      [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'ru'))[0]?.[0] ?? '';
+
+    stopSidesIndex = new Map();
+    for (const [key, sides] of map) {
+      const out: KrkStopSide[] = [...sides.entries()].map(([regnum, side]) => ({
+        regnum,
+        // Типовая следующая остановка: та, куда едет больше всего маршрутов
+        label: topOf(side.next),
+        terminus: topOf(side.terminus),
+        routes: [...side.routes],
+      }));
+      // Стороны без подписи — в конец, порядок остальных стабилен
+      out.sort((a, b) => Number(!!b.label) - Number(!!a.label) || a.regnum - b.regnum);
+
+      // Подписи обязаны различаться, иначе переключатель бессмысленен.
+      // Если следующая остановка у сторон совпала (остановка стоит там, где
+      // маршруты идут параллельно), берём конечную; и лишь затем — маршруты.
+      const disambiguate = (fallback: (side: KrkStopSide) => string | undefined) => {
+        const counts = new Map<string, number>();
+        for (const side of out) counts.set(side.label, (counts.get(side.label) ?? 0) + 1);
+        for (const side of out) {
+          if ((counts.get(side.label) ?? 0) > 1) {
+            const alt = fallback(side);
+            if (alt) side.label = alt;
+          }
+        }
+      };
+      if (new Set(out.map((s) => s.label)).size < out.length) disambiguate((s) => s.terminus);
+      // Если и конечная совпала, стороны не отличить друг от друга по данным:
+      // тогда переключатель показывать нельзя (UI проверит уникальность), а
+      // придумывать «сторона 1 / сторона 2» бессмысленно — человек не поймёт,
+      // какая его.
+      stopSidesIndex.set(key, out);
+    }
+  }
+  return stopSidesIndex.get(name.trim()) ?? [];
+}
+
 /**
  * Маршруты, которые проходят через остановку с таким названием.
  *
@@ -527,6 +611,7 @@ export class KrskProvider implements TransitProvider {
               minutes: s.eta.minutes,
               time: s.eta.time,
               dir,
+              side: s.regnum,
               direction: parsed.directions[dir]?.last,
               nextStop: next,
             });
