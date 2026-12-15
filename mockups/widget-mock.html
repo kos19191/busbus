@@ -238,6 +238,13 @@
           <label class="f"><span>Масштаб просмотра ×<b id="v-zoom">1.5</b></span><input id="s-zoom" type="range" min="0.8" max="2.4" step="0.1" value="1.5"></label>
           <label class="f"><span>Межстрочный, dp <b id="v-gap">4</b></span><input id="s-gap" type="range" min="0" max="12" value="4"></label>
         </div>
+        <div class="row2">
+          <label class="f"><span>Прозрачность плашки, % <b id="v-alpha">100</b></span><input id="s-alpha" type="range" min="40" max="100" step="1" value="100"></label>
+          <label class="f"><span>Свой акцент</span>
+            <input id="s-accent" type="color" value="#0F9D6F" style="height:34px;padding:2px">
+          </label>
+        </div>
+        <div class="sw"><span>Акцент из темы</span><input id="s-accent-auto" type="checkbox" checked></div>
         <div class="sw"><span>Показывать плашку маршрута</span><input id="s-badge" type="checkbox" checked></div>
         <div class="sw"><span>Кнопка ⟳</span><input id="s-refresh" type="checkbox" checked></div>
         <div class="sw"><span>Линии-«рельсы» у остановок</span><input id="s-rails" type="checkbox" checked></div>
@@ -316,6 +323,7 @@
     },
     style: {
       theme: 'sand', w: 320, h: 180, pad: 12, radius: 20, zoom: 1.5, gap: 4,
+      alpha: 100, accent: '#0F9D6F', accentAuto: true,
       badge: true, refresh: true, rails: true, stimes: true,
     },
     // порядок и размеры блоков
@@ -405,11 +413,20 @@
     wg.style.padding = dp(st.pad);
     wg.style.borderRadius = dp(st.radius);
     wg.style.gap = dp(st.gap);
-    wg.style.background = 'var(--wbg)';
-    wg.style.border = '1px solid var(--wline)';
+    const cs = getComputedStyle(wg);
+    const baseBg = (cs.getPropertyValue('--wbg') || '#FFF6E9').trim();
+    const baseLine = (cs.getPropertyValue('--wline') || '#E6D9C4').trim();
+    const baseAccent = (cs.getPropertyValue('--waccent') || '#0F9D6F').trim();
+    const a = Math.max(0.2, Math.min(1, st.alpha / 100));
+    wg.style.background = rgba(baseBg, a);
+    wg.style.border = `1px solid ${rgba(baseLine, Math.min(1, a + 0.15))}`;
+    if (st.accentAuto) wg.style.removeProperty('--waccent');
+    else wg.style.setProperty('--waccent', st.accent);
+    const accentNow = st.accentAuto ? baseAccent : st.accent;
+    wg.style.setProperty('--accent', accentNow);
     wg.style.color = 'var(--wink)';
     wg.style.boxShadow = '0 10px 24px rgba(0,0,0,.35)';
-    wg.style.setProperty('--accent', kind.color === '#ff7a1a' ? 'var(--waccent)' : kind.color);
+
 
     const t = timeText();
     const parts = [];
@@ -428,7 +445,7 @@
 
       if (b.id === 'time') {
         parts.push(`<div class="wg__time" style="font-size:${sp(b.size)};line-height:1.05">
-          <span class="mins" style="color:${kind.color === '#ff7a1a' ? 'var(--waccent)' : kind.color}">${esc(t.mins)}</span>
+          <span class="mins" style="color:${accentNow}">${esc(t.mins)}</span>
           ${t.clock ? `<span class="clock" style="font-size:${sp(Math.round(b.size * 0.55))};color:var(--wink);opacity:.9">${esc(t.clock)}</span>` : ''}
         </div>`);
       }
@@ -438,7 +455,7 @@
       }
 
       if (b.id === 'stops') {
-        parts.push(stopsHtml(b, dp, sp, st));
+        parts.push(stopsHtml(b, dp, sp, st, accentNow));
       }
 
       if (b.id === 'foot') {
@@ -462,7 +479,7 @@
     }, null, 2);
   }
 
-  function stopsHtml(b, dp, sp, st) {
+  function stopsHtml(b, dp, sp, st, accentNow) {
     const list = parsedStops(), m = mine(), bus = busAt();
     // окно вокруг машины и моей остановки: моя остановка влезает всегда
     const n = Math.max(1, b.count || 4);
@@ -481,7 +498,7 @@
       return `<div class="${cls.join(' ')}" style="font-size:${dp(b.size)};line-height:1.5">
         <span class="st__rail" style="width:${dp(b.size)}">
           ${st.rails ? '<span class="st__line"></span>' : ''}
-          <span class="st__dot" style="width:${dot}px;height:${dot}px;${idx === bus ? `opacity:1;background:${KIND[S.data.kind].color}` : ''}"></span>
+          <span class="st__dot" style="width:${dot}px;height:${dot}px;${idx === bus ? `opacity:1;background:${accentNow}` : ''}"></span>
         </span>
         <span class="st__name">${esc(s.name)}${idx === m ? '<span class="st__tag">вы здесь</span>' : ''}</span>
         ${st.stimes && s.time ? `<span class="st__time">${esc(s.time)}</span>` : ''}
@@ -491,6 +508,12 @@
     return `<div class="wg__stops" style="gap:0">${rows}</div>`;
   }
 
+  const rgba = (hex, alpha) => {
+    const h = String(hex).replace('#', '').trim();
+    if (h.length < 6) return hex;
+    const r = parseInt(h.slice(0, 2), 16), g = parseInt(h.slice(2, 4), 16), b = parseInt(h.slice(4, 6), 16);
+    return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+  };
   const esc = s => String(s == null ? '' : s)
     .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
@@ -524,6 +547,8 @@
       's-theme': ['style', 'theme', 'select'], 's-w': ['style', 'w', 'number'], 's-h': ['style', 'h', 'number'],
       's-pad': ['style', 'pad', 'number'], 's-radius': ['style', 'radius', 'number'],
       's-zoom': ['style', 'zoom', 'number'], 's-gap': ['style', 'gap', 'number'],
+      's-alpha': ['style', 'alpha', 'number'], 's-accent': ['style', 'accent', 'text'],
+      's-accent-auto': ['style', 'accentAuto', 'check'],
       's-badge': ['style', 'badge', 'check'], 's-refresh': ['style', 'refresh', 'check'],
       's-rails': ['style', 'rails', 'check'], 's-stimes': ['style', 'stimes', 'check'],
     };
@@ -588,6 +613,7 @@
     $('#v-radius').textContent = S.style.radius;
     $('#v-zoom').textContent = S.style.zoom.toFixed(1);
     $('#v-gap').textContent = S.style.gap;
+    $('#v-alpha').textContent = S.style.alpha;
     $('#s-theme').dataset.val = S.style.theme;
   }
 
@@ -605,6 +631,8 @@
     set('s-theme', st.theme, 'select'); set('s-w', st.w, 'number'); set('s-h', st.h, 'number');
     set('s-pad', st.pad, 'number'); set('s-radius', st.radius, 'number');
     set('s-zoom', st.zoom, 'number'); set('s-gap', st.gap, 'number');
+    set('s-alpha', st.alpha, 'number'); set('s-accent', st.accent, 'text');
+    set('s-accent-auto', st.accentAuto, 'check');
     set('s-badge', st.badge, 'check'); set('s-refresh', st.refresh, 'check');
     set('s-rails', st.rails, 'check'); set('s-stimes', st.stimes, 'check');
   }

@@ -1687,3 +1687,94 @@ a {
   background: var(--line-strong);
   border-radius: 3px;
 }
+
+/* ---------- Оформление виджета: мини-копия плашки ---------- */
+
+.widget-look__wall {
+  margin-top: 10px;
+  padding: 12px;
+  border-radius: 16px;
+  /* «Обои»: на их фоне видно, как работает прозрачность плашки. */
+  background:
+    radial-gradient(120% 100% at 20% 0%, #2c3a4d 0%, #24313f 45%, #1a222c 100%),
+    linear-gradient(135deg, #2b3a4d, #1c2530);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.widget-look__card {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  border: 1px solid transparent;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.widget-look__row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.widget-look__row--time {
+  align-items: baseline;
+}
+
+.widget-look__badge {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 6px;
+  color: #fff;
+  background: var(--bus);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.widget-look__title {
+  font-size: 13px;
+  font-weight: 700;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.widget-look__time {
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1.15;
+}
+
+.widget-look__clock {
+  margin-left: auto;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.widget-look__sub {
+  font-size: 10.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.widget-look__hint {
+  color: rgba(255, 255, 255, 0.45);
+  font-size: 10.5px;
+  text-align: center;
+}
+
+.chip--accent {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.chip__dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  flex: none;
+}

@@ -1,13 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  updatePeriodMillis = 30 минут — минимальное значение, которое разрешает
-  Android. Чаще виджет обновляется кнопкой ⟳ и при открытии приложения.
+  Плашка 4×3: под шкалу остановок нужно место. Высота 180dp — как в макете,
+  который утвердил пользователь; ниже 160dp четыре строки остановок не влезают.
+  updatePeriodMillis = 30 минут — минимум, разрешённый Android.
 -->
 <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
     android:description="@string/widget_description"
     android:initialLayout="@layout/widget_busbus"
-    android:minHeight="132dp"
-    android:minWidth="180dp"
+    android:minHeight="180dp"
+    android:minWidth="320dp"
     android:previewLayout="@layout/widget_busbus"
     android:resizeMode="horizontal|vertical"
     android:updatePeriodMillis="1800000"

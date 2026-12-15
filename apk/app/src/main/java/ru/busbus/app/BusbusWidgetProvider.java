@@ -7,7 +7,19 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.RectF;
 import android.os.AsyncTask;
+import android.os.Bundle;
+import android.text.SpannableString;
+import android.text.Spanned;
+import android.text.style.StyleSpan;
+import android.graphics.Typeface;
+import android.view.View;
 import android.widget.RemoteViews;
 
 import org.json.JSONArray;
@@ -19,21 +31,28 @@ import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.net.URLEncoder;
-import java.util.Calendar;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * Виджет «когда подойдёт автобус».
  *
  * Настройку (маршрут, направление, остановка) задаёт приложение: экран
- * «Настройки → Виджет на рабочем столе» сначала предлагает маршрут, потом
- * направление относительно конечных, потом остановку — и присылает готовые
- * поля в {@link #saveConfig}.
+ * «Настройки → Виджет на рабочем столе» предлагает маршрут, направление
+ * относительно конечных и остановку — и присылает готовые поля в
+ * {@link #saveConfig}. Оформление (тема, прозрачность, акцент) — отдельно в
+ * {@link #saveLook}: его можно менять, не перевыбирая остановку.
  *
  * Почему отдельный запрос, а не данные из WebView: виджет живёт на рабочем
  * столе и обновляется системой, когда приложение закрыто. Портал отдаёт ответ
  * одним JSON-запросом на маршрут (`action=getMarshData`), этого достаточно:
- * в ответе есть и прогноз времени на остановке, и серверное время. Погода —
- * отдельный запрос к Open-Meteo, кэшируется на полчаса.
+ * в ответе есть и прогноз времени на остановке, и серверное время, и позиция
+ * машины между остановками. Погода — отдельный запрос к Open-Meteo,
+ * кэшируется на полчаса.
+ *
+ * Оформление: фон карточки рисуется растром (скруглённый прямоугольник нужного
+ * цвета с прозрачностью), потому что RemoteViews не умеет создавать
+ * GradientDrawable на лету. Остальные цвета — setTextColor.
  *
  * Обновление: системное (Android не даёт чаще 30 минут), кнопка ⟳ на самом
  * виджете и обновление при открытии приложения. Фоновых опросов нет.
@@ -54,12 +73,23 @@ public class BusbusWidgetProvider extends AppWidgetProvider {
     /** Погода меняется медленно: чаще, чем раз в полчаса, за ней не ходим. */
     private static final long WEATHER_TTL_MS = 30 * 60 * 1000L;
 
+    /** Сколько строк шкалы остановок в виджете (совпадает с layout). */
+    private static final int ROWS = 4;
+
     /** Когда виджет последний раз ходил за прогнозом: чтобы не частить. */
     private static long lastRefreshAt = 0L;
 
     @Override
     public void onUpdate(Context context, AppWidgetManager manager, int[] ids) {
         for (int id : ids) renderLoading(context, manager, id);
+        refreshAll(context);
+    }
+
+    @Override
+    public void onAppWidgetOptionsChanged(Context context, AppWidgetManager manager,
+                                          int appWidgetId, Bundle newOptions) {
+        // Размер плашки изменился — перерисовываем фон под новый размер.
+        renderLoading(context, manager, appWidgetId);
         refreshAll(context);
     }
 
@@ -80,7 +110,7 @@ public class BusbusWidgetProvider extends AppWidgetProvider {
             String query = cfg.optString("query", "").trim();
             if (stop.isEmpty() || query.isEmpty()) return "Не выбраны остановка и маршрут";
             SharedPreferences sp = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
-            sp.edit()
+            SharedPreferences.Editor e = sp.edit()
                     .putString("stop", stop)
                     .putInt("regnum", cfg.optInt("regnum", 0))
                     .putString("query", query)
@@ -88,12 +118,47 @@ public class BusbusWidgetProvider extends AppWidgetProvider {
                     .putString("kind", cfg.optString("kind", "bus"))
                     .putString("direction", cfg.optString("direction", "A"))
                     .putString("dirLabel", cfg.optString("dirLabel", ""))
-                    .putString("title", cfg.optString("title", ""))
-                    .apply();
+                    .putString("title", cfg.optString("title", ""));
+            putLook(e, cfg);
+            e.apply();
             return "ok";
         } catch (Exception e) {
             return "Настройка виджета: " + e.getMessage();
         }
+    }
+
+    /**
+     * Только оформление: тема, прозрачность, цвета и акцент.
+     *
+     * Отдельно от {@link #saveConfig}, чтобы можно было менять вид, не выбирая
+     * заново маршрут и остановку.
+     */
+    static String saveLook(Context context, String json) {
+        try {
+            JSONObject cfg = new JSONObject(json);
+            SharedPreferences sp = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+            SharedPreferences.Editor e = sp.edit();
+            putLook(e, cfg);
+            e.apply();
+            return "ok";
+        } catch (Exception e) {
+            return "Оформление виджета: " + e.getMessage();
+        }
+    }
+
+    private static void putLook(SharedPreferences.Editor e, JSONObject cfg) {
+        if (cfg.has("theme")) e.putString("theme", cfg.optString("theme", "auto"));
+        if (cfg.has("alpha")) e.putInt("alpha", clamp(cfg.optInt("alpha", 100), 20, 100));
+        putColor(e, "bgColor", cfg, "bg");
+        putColor(e, "inkColor", cfg, "ink");
+        putColor(e, "mutedColor", cfg, "muted");
+        putColor(e, "lineColor", cfg, "line");
+        putColor(e, "accentColor", cfg, "accent");
+    }
+
+    private static void putColor(SharedPreferences.Editor e, String key, JSONObject cfg, String field) {
+        String value = cfg.optString(field, "").trim();
+        if (value.matches("#[0-9a-fA-F]{6}")) e.putString(key, value);
     }
 
     /** Текущая настройка — приложению, чтобы показать «сейчас на виджете». */
@@ -108,6 +173,13 @@ public class BusbusWidgetProvider extends AppWidgetProvider {
             out.put("dirLabel", sp.getString("dirLabel", ""));
             out.put("direction", sp.getString("direction", "A"));
             out.put("kind", sp.getString("kind", "bus"));
+            out.put("theme", sp.getString("theme", "auto"));
+            out.put("alpha", sp.getInt("alpha", 100));
+            out.put("bg", sp.getString("bgColor", ""));
+            out.put("ink", sp.getString("inkColor", ""));
+            out.put("muted", sp.getString("mutedColor", ""));
+            out.put("line", sp.getString("lineColor", ""));
+            out.put("accent", sp.getString("accentColor", ""));
         } catch (Exception ignored) {
             return "";
         }
@@ -139,9 +211,7 @@ public class BusbusWidgetProvider extends AppWidgetProvider {
         final String stop = sp.getString("stop", "").trim();
         final String query = sp.getString("query", "").trim();
         if (stop.isEmpty() || query.isEmpty()) {
-            for (int id : ids) {
-                render(app, manager, id, "Настройте виджет", null, "Настройки → Виджет на рабочем столе", null, null);
-            }
+            for (int id : ids) renderEmpty(app, manager, id);
             return;
         }
         final int regnum = sp.getInt("regnum", 0);
@@ -149,49 +219,64 @@ public class BusbusWidgetProvider extends AppWidgetProvider {
         final String dirLabel = sp.getString("dirLabel", "");
         for (int id : ids) renderLoading(app, manager, id);
 
-        final class Fetch extends AsyncTask<Void, Void, String[]> {
+        final class Fetch extends AsyncTask<Void, Void, Arrival> {
             @Override
-            protected String[] doInBackground(Void... voids) {
+            protected Arrival doInBackground(Void... voids) {
                 String weather = weatherNow(app);
                 try {
-                    String[] arrival = fetchArrival(query, stop, regnum, direction);
-                    // {время до подъезда, во сколько, где машина, погода, направление, ошибка}
-                    return new String[]{arrival[0], arrival[1], arrival[2], weather, null, arrival[3]};
+                    Arrival arrival = fetchArrival(query, stop, regnum, direction);
+                    arrival.weather = weather;
+                    return arrival;
                 } catch (Exception e) {
-                    return new String[]{null, null, null, weather, null, "Нет связи с порталом"};
+                    Arrival failed = new Arrival();
+                    failed.weather = weather;
+                    failed.human = "—";
+                    failed.where = "Нет связи с порталом";
+                    return failed;
                 }
             }
 
             @Override
-            protected void onPostExecute(String[] result) {
-                String time = result[0];
-                String clock = result[1];
-                String position = result[2];
-                String weather = result[3];
-                String error = result[5];
+            protected void onPostExecute(Arrival result) {
                 String dirText = dirLabel.isEmpty() ? null : "к «" + dirLabel + "»";
-                if (error != null) {
-                    // Ошибку пишем мелким шрифтом внизу: крупная строка не
-                    // должна превращаться в сообщение об ошибке вместо прогноза.
-                    if (time == null) time = "—";
-                    position = error;
-                } else if (time == null) {
-                    time = "нет прогноза";
-                }
-                for (int id : ids) render(app, manager, id, time, clock, position, dirText, weather);
+                for (int id : ids) render(app, manager, id, result, dirText);
             }
         }
         new Fetch().execute();
+    }
+
+    /** Всё, что показывает виджет: время, позиция машины и шкала остановок. */
+    static final class Arrival {
+        /** «через 4 минуты» — крупно. */
+        String human;
+        /** «в 12:44» — рядом. */
+        String clock;
+        /** «борт 1234 · едет к «…» · через 3 остановки». */
+        String where;
+        /** Погода (заполняется отдельно, кэшируется). */
+        String weather;
+        /** Строки шкалы: имя, время, роль (bus | mine | ""). */
+        final List<Row> rows = new ArrayList<>();
+    }
+
+    static final class Row {
+        final String name;
+        final String time;
+        final String role;
+
+        Row(String name, String time, String role) {
+            this.name = name;
+            this.time = time;
+            this.role = role;
+        }
     }
 
     /**
      * Запрос к порталу: ищем строку своей остановки в нужном направлении и
      * берём прогноз прибытия (`st_arrive`) вместе с серверным временем
      * (`forecast`). Если в выбранном направлении остановки нет — смотрим другое.
-     *
-     * Возвращает {через сколько, «в 14:32», где машина, ошибка}.
      */
-    private static String[] fetchArrival(String query, String stop, int regnum, String direction) throws Exception {
+    private static Arrival fetchArrival(String query, String stop, int regnum, String direction) throws Exception {
         String url = PORTAL + URLEncoder.encode(query, "UTF-8") + "&action=getMarshData";
         HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
         try {
@@ -212,28 +297,28 @@ public class BusbusWidgetProvider extends AppWidgetProvider {
             JSONObject root = new JSONObject(sb.toString());
             Integer forecast = hhmm(root.optString("forecast", ""));
             JSONObject tsLine = root.optJSONObject("ts_line");
-            if (tsLine == null) return new String[]{null, null, null, "Портал не отдал остановки"};
+            if (tsLine == null) {
+                Arrival empty = new Arrival();
+                empty.where = "Портал не отдал остановки";
+                return empty;
+            }
 
             String other = "B".equals(direction) ? "A" : "B";
-            String[] found = findArrival(tsLine, direction, stop, regnum, forecast);
+            Arrival found = findArrival(tsLine, direction, stop, regnum, forecast);
             if (found == null) found = findArrival(tsLine, other, stop, regnum, forecast);
-            if (found == null) return new String[]{null, null, null, null};
-            // {«через N мин», «в 14:32», «где машина», ошибка}
-            return new String[]{found[0], found[1], found[2], null};
+            return found == null ? new Arrival() : found;
         } finally {
             conn.disconnect();
         }
     }
 
     /**
-     * Данные для одного направления: {«через N мин», «в 14:32», где машина}.
+     * Данные для одного направления: время прибытия, позиция машины и шкала.
      *
-     * «Где машина» — ближайшая к нашей остановке машина этого направления:
-     * борт, к какой остановке едет и сколько остановок осталось до нашей.
      * Портал ставит строку машины между строками остановок, поэтому позиция
-     * считается по числу stop-строк до неё.
+     * считается по числу stop-строк: сколько остановок осталось до нашей.
      */
-    private static String[] findArrival(JSONObject tsLine, String dir, String stop, int regnum, Integer forecast) {
+    private static Arrival findArrival(JSONObject tsLine, String dir, String stop, int regnum, Integer forecast) {
         JSONArray rows = tsLine.optJSONArray(dir);
         if (rows == null) return null;
 
@@ -260,6 +345,7 @@ public class BusbusWidgetProvider extends AppWidgetProvider {
         // Второй проход: ближайшая машина перед нашей остановкой.
         int bestDist = Integer.MAX_VALUE;
         int bestRow = -1;
+        int bestOrdinal = -1;
         String bestBoard = null;
         ordinal = 0;
         for (int i = 0; i < targetRow; i++) {
@@ -274,29 +360,30 @@ public class BusbusWidgetProvider extends AppWidgetProvider {
                 if (dist >= 0 && dist < bestDist) {
                     bestDist = dist;
                     bestRow = i;
+                    bestOrdinal = ordinal;
                     bestBoard = row.optString("ts_numb", "").trim();
                 }
             }
         }
 
+        Arrival out = new Arrival();
+
         // Время прибытия: если портал его дал — считаем минуты, иначе прочерк.
-        String human = null;
-        String clock = null;
         Integer target = hhmm(arrive);
         if (target != null) {
-            clock = "в " + arrive;
+            out.clock = "в " + arrive;
             if (forecast != null) {
                 int diff = target - forecast;
                 while (diff < -12 * 60) diff += 24 * 60;
                 while (diff > 12 * 60) diff -= 24 * 60;
                 if (diff >= -2) {
                     int minutes = Math.max(0, diff);
-                    human = minutes == 0 ? "на остановке" : (minutes == 1 ? "через 1 мин" : "через " + minutes + " мин");
+                    out.human = minutes == 0 ? "на остановке"
+                            : (minutes == 1 ? "через 1 минуту" : "через " + minutes + " мин");
                 }
             }
         }
 
-        String where = null;
         if (bestRow >= 0) {
             String next = nextStopName(rows, bestRow);
             StringBuilder sb = new StringBuilder();
@@ -307,10 +394,34 @@ public class BusbusWidgetProvider extends AppWidgetProvider {
             } else {
                 sb.append(" · через ").append(bestDist).append(" ").append(stopsWord(bestDist));
             }
-            where = sb.toString();
+            out.where = sb.toString();
         }
-        if (where == null && human == null && clock == null) return null;
-        return new String[]{human, clock, where};
+
+        // Шкала остановок: от той, к которой едет машина, до нашей.
+        int fromOrdinal = bestOrdinal >= 0 ? bestOrdinal : Math.max(0, targetOrdinal - (ROWS - 1));
+        List<Row> window = new ArrayList<>();
+        ordinal = 0;
+        for (int i = 0; i < rows.length(); i++) {
+            JSONObject row = rows.optJSONObject(i);
+            if (row == null || !"stop".equals(row.optString("obj"))) continue;
+            if (ordinal >= fromOrdinal && ordinal <= targetOrdinal) {
+                String name = clean(row.optString("st_title", ""));
+                String time = clean(row.optString("st_arrive", ""));
+                String role = ordinal == targetOrdinal ? "mine" : (ordinal == fromOrdinal && bestOrdinal >= 0 ? "bus" : "");
+                window.add(new Row(name, time, role));
+            }
+            if (ordinal > targetOrdinal) break;
+            ordinal++;
+        }
+        if (window.size() > ROWS) {
+            // Слишком длинный участок: оставляем машину и три остановки перед вами.
+            List<Row> cut = new ArrayList<>();
+            cut.add(window.get(0));
+            for (int i = window.size() - (ROWS - 1); i < window.size(); i++) cut.add(window.get(i));
+            window = cut;
+        }
+        out.rows.addAll(window);
+        return out;
     }
 
     /** «1 остановку», «3 остановки», «5 остановок». */
@@ -402,39 +513,224 @@ public class BusbusWidgetProvider extends AppWidgetProvider {
         }
     }
 
-    private static String nowHhmm() {
-        Calendar c = Calendar.getInstance();
-        return String.format("%02d:%02d", c.get(Calendar.HOUR_OF_DAY), c.get(Calendar.MINUTE));
+    private static int clamp(int value, int min, int max) {
+        return value < min ? min : (value > max ? max : value);
+    }
+
+    // ------------------------------------------------------------------
+    // Оформление
+    // ------------------------------------------------------------------
+
+    /** Палитра виджета: цвета из темы приложения плюс прозрачность. */
+    static final class Look {
+        int bg = 0xFFFFF6E9;
+        int ink = 0xFF241D14;
+        int muted = 0xFF8A7D6A;
+        int line = 0xFFE6D9C4;
+        int accent = 0xFF0F9D6F;
+        /** Прозрачность фона, проценты: 100 — плотная плашка, 40 — почти стекло. */
+        int alpha = 100;
+
+        static Look read(SharedPreferences sp) {
+            Look look = new Look();
+            look.bg = color(sp.getString("bgColor", ""), look.bg);
+            look.ink = color(sp.getString("inkColor", ""), look.ink);
+            look.muted = color(sp.getString("mutedColor", ""), look.muted);
+            look.line = color(sp.getString("lineColor", ""), look.line);
+            look.accent = color(sp.getString("accentColor", ""), look.accent);
+            look.alpha = clamp(sp.getInt("alpha", 100), 20, 100);
+            return look;
+        }
+
+        int cardColor() {
+            return withAlpha(bg, alpha);
+        }
+
+        int lineColor() {
+            return withAlpha(line, Math.min(100, alpha + 10));
+        }
+    }
+
+    private static int color(String hex, int fallback) {
+        try {
+            return Color.parseColor(hex);
+        } catch (Exception e) {
+            return fallback;
+        }
+    }
+
+    private static int withAlpha(int color, int percent) {
+        int a = Math.round(255f * clamp(percent, 0, 100) / 100f);
+        return Color.argb(a, Color.red(color), Color.green(color), Color.blue(color));
+    }
+
+    /** Скруглённая карточка нужного цвета и размера — фон виджета. */
+    private static Bitmap cardBitmap(Context ctx, int widthDp, int heightDp, Look look) {
+        float density = ctx.getResources().getDisplayMetrics().density;
+        int w = Math.max(1, Math.round(widthDp * density));
+        int h = Math.max(1, Math.round(heightDp * density));
+        Bitmap bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+        Canvas canvas = new Canvas(bitmap);
+        Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        float radius = 20f * density;
+        Path path = new Path();
+        path.addRoundRect(new RectF(0, 0, w, h), radius, radius, Path.Direction.CW);
+
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(look.cardColor());
+        canvas.drawPath(path, paint);
+
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(Math.max(1f, density));
+        paint.setColor(look.lineColor());
+        canvas.drawPath(path, paint);
+        return bitmap;
+    }
+
+    /** Шкала остановок: вертикальная линия и точки, у машины — акцентная. */
+    private static Bitmap railBitmap(Context ctx, List<Row> rows, Look look) {
+        float density = ctx.getResources().getDisplayMetrics().density;
+        int cell = Math.round(16f * density);
+        int w = Math.max(1, Math.round(11f * density));
+        int h = cell * ROWS;
+        Bitmap bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+        Canvas canvas = new Canvas(bitmap);
+        float cx = w / 2f;
+
+        Paint line = new Paint(Paint.ANTI_ALIAS_FLAG);
+        line.setColor(withAlpha(look.ink, 18));
+        line.setStrokeWidth(Math.max(1f, density));
+        canvas.drawLine(cx, cell / 2f, cx, h - cell / 2f, line);
+
+        Paint dot = new Paint(Paint.ANTI_ALIAS_FLAG);
+        for (int i = 0; i < ROWS; i++) {
+            float cy = cell * i + cell / 2f;
+            Row row = i < rows.size() ? rows.get(i) : null;
+            float radius = cell * 0.16f;
+            int color = withAlpha(look.ink, 30);
+            if (row != null) {
+                if ("bus".equals(row.role)) {
+                    color = look.accent;
+                    radius = cell * 0.23f;
+                } else if ("mine".equals(row.role)) {
+                    color = look.ink;
+                    radius = cell * 0.2f;
+                } else {
+                    color = withAlpha(look.ink, 55);
+                }
+            }
+            dot.setColor(color);
+            canvas.drawCircle(cx, cy, radius, dot);
+        }
+        return bitmap;
+    }
+
+    /** Плашка номера маршрута: цвет по виду транспорта. */
+    private static int badgeRes(String kind) {
+        if ("trolley".equals(kind)) return R.drawable.widget_badge_trolley;
+        if ("tram".equals(kind)) return R.drawable.widget_badge_tram;
+        if ("electro".equals(kind)) return R.drawable.widget_badge_electro;
+        if ("minibus".equals(kind)) return R.drawable.widget_badge_minibus;
+        return R.drawable.widget_badge_bus;
+    }
+
+    /** Размер виджета в dp: по нему рисуем фон под фактическую плашку. */
+    private static int[] sizeDp(Context context, AppWidgetManager manager, int id) {
+        int width = 320;
+        int height = 180;
+        try {
+            Bundle options = manager.getAppWidgetOptions(id);
+            if (options != null) {
+                int w = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 0);
+                int h = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 0);
+                if (w > 0) width = w;
+                if (h > 0) height = h;
+            }
+        } catch (Exception ignored) {
+            // старые лаунчеры могут не отдать размеры — рисуем по умолчанию
+        }
+        return new int[]{width, height};
+    }
+
+    private static void renderEmpty(Context context, AppWidgetManager manager, int id) {
+        Arrival arrival = new Arrival();
+        arrival.human = "—";
+        arrival.where = "Выберите остановку: Настройки → Виджет на рабочем столе";
+        render(context, manager, id, arrival, null);
     }
 
     private static void renderLoading(Context context, AppWidgetManager manager, int id) {
         SharedPreferences sp = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         String dir = sp.getString("dirLabel", "");
-        render(context, manager, id, "обновляю…", null, "смотрю, где машина…", dir.isEmpty() ? null : "к «" + dir + "»", null);
+        Arrival arrival = new Arrival();
+        arrival.human = "обновляю…";
+        arrival.where = "смотрю, где машина…";
+        render(context, manager, id, arrival, dir.isEmpty() ? null : "к «" + dir + "»");
     }
 
     /** Собрать и отправить виджет. */
     private static void render(Context context, AppWidgetManager manager, int id,
-                               String time, String clock, String position, String dir, String weather) {
+                               Arrival arrival, String dir) {
         SharedPreferences sp = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        Look look = Look.read(sp);
+
         String title = sp.getString("title", "");
-        if (title.isEmpty()) title = "BusBus · выберите остановку";
+        String badge = sp.getString("routeNumber", "");
+        String kind = sp.getString("kind", "bus");
+        boolean configured = !sp.getString("stop", "").isEmpty() && !sp.getString("query", "").isEmpty();
+        if (title.isEmpty()) title = configured ? "BusBus" : "BusBus";
 
         RemoteViews views = new RemoteViews(context.getPackageName(), R.layout.widget_busbus);
+
+        int[] size = sizeDp(context, manager, id);
+        views.setImageViewBitmap(R.id.widget_card_bg, cardBitmap(context, size[0], size[1], look));
+
+        // Заголовок и плашка маршрута
         views.setTextViewText(R.id.widget_title, title);
-        views.setTextViewText(R.id.widget_time, time == null ? "—" : time);
-        views.setTextViewText(R.id.widget_clock, clock == null ? "" : clock);
-        views.setTextViewText(R.id.widget_position, position == null ? "" : position);
+        views.setTextColor(R.id.widget_title, look.ink);
+        views.setViewVisibility(R.id.widget_badge, badge.isEmpty() ? View.GONE : View.VISIBLE);
+        if (!badge.isEmpty()) {
+            views.setTextViewText(R.id.widget_badge, badge);
+            views.setInt(R.id.widget_badge, "setBackgroundResource", badgeRes(kind));
+        }
+        views.setTextColor(R.id.widget_refresh, look.accent);
+
+        // Крупное время и час прибытия
+        views.setTextViewText(R.id.widget_time, arrival.human == null ? "—" : arrival.human);
+        views.setTextColor(R.id.widget_time, look.accent);
+        views.setTextViewText(R.id.widget_clock, arrival.clock == null ? "" : arrival.clock);
+        views.setTextColor(R.id.widget_clock, look.ink);
+
+        // Где машина сейчас
+        views.setTextViewText(R.id.widget_position, arrival.where == null ? "" : arrival.where);
+        views.setTextColor(R.id.widget_position, look.muted);
+
+        // Шкала остановок
+        views.setImageViewBitmap(R.id.widget_rail, railBitmap(context, arrival.rows, look));
+        int[] nameIds = {R.id.widget_stop1_name, R.id.widget_stop2_name, R.id.widget_stop3_name, R.id.widget_stop4_name};
+        int[] timeIds = {R.id.widget_stop1_time, R.id.widget_stop2_time, R.id.widget_stop3_time, R.id.widget_stop4_time};
+        for (int i = 0; i < ROWS; i++) {
+            Row row = i < arrival.rows.size() ? arrival.rows.get(i) : null;
+            String name = row == null ? "" : row.name;
+            boolean highlight = row != null && ("bus".equals(row.role) || "mine".equals(row.role));
+            if ("mine".equals(row == null ? "" : row.role)) name = name + " — вы здесь";
+            views.setTextViewText(nameIds[i], highlight ? bold(name) : name);
+            views.setTextColor(nameIds[i], highlight ? look.ink : look.muted);
+            views.setTextViewText(timeIds[i], row == null || row.time.isEmpty() ? "" : row.time);
+            views.setTextColor(timeIds[i], look.muted);
+        }
+
+        // Погода и направление
+        views.setTextViewText(R.id.widget_weather, arrival.weather == null ? "" : arrival.weather);
+        views.setTextColor(R.id.widget_weather, look.muted);
         views.setTextViewText(R.id.widget_dir, dir == null ? "" : dir);
-        views.setTextViewText(R.id.widget_weather, weather == null ? "" : weather);
+        views.setTextColor(R.id.widget_dir, look.muted);
 
         Intent open = new Intent(context, MainActivity.class);
         open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         // Ненастроенный виджет ведёт прямо на экран настройки: иначе человек
         // видит подсказку «Настройки → Виджет» и ищет её по всему приложению.
-        if (sp.getString("stop", "").isEmpty() || sp.getString("query", "").isEmpty()) {
-            open.putExtra("busbus_screen", "widget");
-        }
+        if (!configured) open.putExtra("busbus_screen", "widget");
         PendingIntent openPi = PendingIntent.getActivity(
                 context, 1, open, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         views.setOnClickPendingIntent(R.id.widget_root, openPi);
@@ -446,5 +742,13 @@ public class BusbusWidgetProvider extends AppWidgetProvider {
         views.setOnClickPendingIntent(R.id.widget_refresh, refreshPi);
 
         manager.updateAppWidget(id, views);
+    }
+
+    /** Жирный текст: RemoteViews пропускает StyleSpan, типографику из XML — нет. */
+    private static CharSequence bold(String text) {
+        if (text == null || text.isEmpty()) return "";
+        SpannableString out = new SpannableString(text);
+        out.setSpan(new StyleSpan(Typeface.BOLD), 0, text.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        return out;
     }
 }

@@ -301,6 +301,25 @@ public class MainActivity extends AppCompatActivity {
             return res;
         }
 
+        /**
+         * Только оформление: тема, прозрачность, цвета и акцент.
+         * Отдельно от настройки маршрута — чтобы менять вид, не выбирая заново
+         * остановку и направление.
+         */
+        @android.webkit.JavascriptInterface
+        public String look(String json) {
+            String res = BusbusWidgetProvider.saveLook(MainActivity.this, json);
+            if ("ok".equals(res)) {
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        BusbusWidgetProvider.refreshAll(MainActivity.this);
+                    }
+                });
+            }
+            return res;
+        }
+
         /** Что настроено сейчас — приложение показывает это на экране виджета. */
         @android.webkit.JavascriptInterface
         public String current() {

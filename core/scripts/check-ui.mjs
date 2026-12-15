@@ -159,6 +159,29 @@ ok(text().includes('1. Маршрут'), 'первый шаг — маршрут
 const saveBtnEarly = $$('.btn').find((b) => b.textContent.includes('Выберите маршрут, направление и остановку'));
 ok(!!saveBtnEarly, 'кнопка добавления видна сразу и объясняет, чего не хватает');
 
+// ---- Оформление виджета: тема, прозрачность, акцент ----
+ok(!!$('.widget-look'), 'в настройке виджета есть раздел оформления');
+ok(!!$('.widget-look__card'), 'виден образец плашки виджета');
+const lookChips = $$('.widget-look .chip').map((c) => c.textContent.trim());
+ok(lookChips.includes('песочная') && lookChips.includes('тёмная'), 'есть выбор темы виджета', lookChips.join('/'));
+ok(lookChips.includes('50%') && lookChips.includes('100%'), 'есть ступени прозрачности', lookChips.join('/'));
+ok(lookChips.includes('синий') && lookChips.includes('оранжевый'), 'есть выбор акцента', lookChips.join('/'));
+
+const chipBy = (label) => $$('.widget-look .chip').find((c) => c.textContent.trim() === label);
+chipBy('50%').click();
+await wait();
+ok(($('.widget-look__card').style.background || '').includes('0.5'), 'прозрачность сразу видна на образце',
+  $('.widget-look__card').style.background);
+ok((window.localStorage.getItem('busbus.widget.look') || '').includes('"alpha":50'), 'прозрачность запоминается');
+chipBy('тёмная').click();
+await wait();
+ok(($('.widget-look__card').style.background || '').includes('22, 28, 38'), 'тема перекрашивает плашку',
+  $('.widget-look__card').style.background);
+chipBy('синий').click();
+await wait();
+ok(($('.widget-look__time').style.color || '').includes('59, 130, 246'), 'акцент перекрашивает время',
+  $('.widget-look__time').style.color);
+
 const tiles = await waitFor(() => ($$('.route-tile').length ? $$('.route-tile') : null));
 ok(!!tiles && tiles.length > 0, 'маршруты показаны плитками', String(tiles?.length));
 // Маршрутов в городе много: они листаются в бок страницами, а не обрезаются.
@@ -198,9 +221,14 @@ ok($$('.card--summary').length === 3, 'все три шага свёрнуты �
 // Мост нативной части подменяем: проверяем, что настройка реально уходит в APK.
 let widgetConfig = null;
 let pinned = 0;
+const lookPayloads = [];
 window.BusBusWidget = {
   configure: (json) => {
     widgetConfig = JSON.parse(json);
+    return 'ok';
+  },
+  look: (json) => {
+    lookPayloads.push(JSON.parse(json));
     return 'ok';
   },
   pin: () => {
@@ -219,7 +247,23 @@ ok(widgetConfig && !!widgetConfig.direction && !!widgetConfig.dirLabel, 'в на
 ok(widgetConfig && !!widgetConfig.stop, 'в настройке есть остановка', widgetConfig?.stop);
 ok(widgetConfig && !!widgetConfig.routeNumber && !!widgetConfig.query, 'в настройке есть маршрут и запрос к порталу',
   widgetConfig ? `${widgetConfig.routeNumber}/${widgetConfig.query}` : '');
+ok(widgetConfig && !!widgetConfig.theme && !!widgetConfig.bg && !!widgetConfig.accent,
+  'оформление уходит вместе с настройкой',
+  widgetConfig ? `${widgetConfig.theme}/${widgetConfig.alpha}%/${widgetConfig.accent}` : '');
+ok(widgetConfig && widgetConfig.alpha === 50, 'в настройке та прозрачность, что выбрана', String(widgetConfig?.alpha));
+ok(widgetConfig && !!widgetConfig.ink && !!widgetConfig.muted && !!widgetConfig.line, 'в настройке вся палитра темы',
+  widgetConfig ? `${widgetConfig.bg}/${widgetConfig.ink}/${widgetConfig.line}` : '');
 ok(pinned === 1, 'приложение просит добавить виджет на стол', String(pinned));
+
+// Оформление можно менять, не перевыбирая остановку: уходит в мост look.
+const alpha60 = $$('.widget-look .chip').find((c) => c.textContent.trim() === '60%');
+ok(!!alpha60, 'после сохранения настройки оформление остаётся доступным');
+alpha60.click();
+await wait();
+ok(lookPayloads.length === 1 && lookPayloads[0].alpha === 60, 'смена прозрачности уходит в нативный виджет',
+  JSON.stringify(lookPayloads[0] || {}));
+ok(!!lookPayloads[0].bg && !!lookPayloads[0].ink && !!lookPayloads[0].line, 'в мост уходят все цвета темы',
+  JSON.stringify(lookPayloads[0] || {}));
 ok(text().includes('Сохранено:'), 'на экране видно, что настройка сохранена');
 ok(text().includes('Виджет доступен в приложении для Android'), 'в вебе честно сказано, что виджет — в APK');
 

@@ -39,6 +39,105 @@ export interface AppOptions {
   platform?: 'web' | 'android';
 }
 
+
+/* ---------- Оформление виджета ---------- */
+
+type WidgetThemeId = 'auto' | 'sand' | 'light' | 'dark' | 'amoled' | 'blue';
+
+interface WidgetPalette {
+  bg: string;
+  ink: string;
+  muted: string;
+  line: string;
+  accent: string;
+}
+
+interface WidgetLook {
+  /** 'auto' — цвета текущей темы приложения. */
+  theme: WidgetThemeId;
+  /** Прозрачность плашки, проценты (100 — плотная, 40 — стекло). */
+  alpha: number;
+  /** Свой акцент поверх темы, '' — акцент из темы. */
+  accent: string;
+}
+
+/** Палитры совпадают с темами приложения (core/src/ui/theme.css). */
+const WIDGET_THEMES: { id: WidgetThemeId; label: string; palette: WidgetPalette }[] = [
+  {
+    id: 'auto',
+    label: 'как в приложении',
+    palette: { bg: '#FFF6E9', ink: '#241D14', muted: '#8A7D6A', line: '#E6D9C4', accent: '#0F9D6F' },
+  },
+  {
+    id: 'sand',
+    label: 'песочная',
+    palette: { bg: '#FFF6E9', ink: '#241D14', muted: '#8A7D6A', line: '#E6D9C4', accent: '#0F9D6F' },
+  },
+  {
+    id: 'light',
+    label: 'светлая',
+    palette: { bg: '#F4F6F9', ink: '#12181F', muted: '#6B7787', line: '#DCE2EA', accent: '#0E9F6E' },
+  },
+  {
+    id: 'dark',
+    label: 'тёмная',
+    palette: { bg: '#161C26', ink: '#EEF2F7', muted: '#93A0B4', line: '#2A3444', accent: '#34D399' },
+  },
+  {
+    id: 'amoled',
+    label: 'чёрная',
+    palette: { bg: '#000000', ink: '#F3F6FA', muted: '#8C97A6', line: '#1D242E', accent: '#2DD4BF' },
+  },
+  {
+    id: 'blue',
+    label: 'синяя ночь',
+    palette: { bg: '#0F1A2C', ink: '#E8F0FB', muted: '#8BA0BF', line: '#22304A', accent: '#60A5FA' },
+  },
+];
+
+/** Готовые акценты: зелёный, синий, оранжевый, красный, фиолетовый, бирюза. */
+const WIDGET_ACCENTS: { color: string; label: string }[] = [
+  { color: '', label: 'как в теме' },
+  { color: '#0F9D6F', label: 'зелёный' },
+  { color: '#3B82F6', label: 'синий' },
+  { color: '#F97316', label: 'оранжевый' },
+  { color: '#E11D48', label: 'красный' },
+  { color: '#8B5CF6', label: 'фиолетовый' },
+  { color: '#2DD4BF', label: 'бирюза' },
+];
+
+/** Ступени прозрачности: от плотной плашки до почти стекла. */
+const WIDGET_ALPHAS = [100, 90, 80, 70, 60, 50, 40];
+
+const WIDGET_LOOK_KEY = 'busbus.widget.look';
+
+function defaultWidgetLook(): WidgetLook {
+  return { theme: 'auto', alpha: 100, accent: '' };
+}
+
+function loadWidgetLook(): WidgetLook {
+  try {
+    const raw = localStorage.getItem(WIDGET_LOOK_KEY);
+    if (!raw) return defaultWidgetLook();
+    const parsed = JSON.parse(raw) as Partial<WidgetLook>;
+    const look = defaultWidgetLook();
+    if (parsed.theme && WIDGET_THEMES.some((t) => t.id === parsed.theme)) look.theme = parsed.theme;
+    if (typeof parsed.alpha === 'number' && WIDGET_ALPHAS.includes(parsed.alpha)) look.alpha = parsed.alpha;
+    if (typeof parsed.accent === 'string' && WIDGET_ACCENTS.some((a) => a.color === parsed.accent)) look.accent = parsed.accent;
+    return look;
+  } catch {
+    return defaultWidgetLook();
+  }
+}
+
+/** Палитра для темы: 'auto' берёт цвета приложения, с учётом тёмной системы. */
+function resolvePalette(theme: WidgetThemeId, appTheme: string): WidgetPalette {
+  const id = theme === 'auto' ? appTheme : theme;
+  const found = WIDGET_THEMES.find((t) => t.id === id);
+  if (found) return found.palette;
+  return WIDGET_THEMES[1].palette;
+}
+
 export class BusApp {
   readonly store = new Store();
   private provider!: TransitProvider;
@@ -93,6 +192,9 @@ export class BusApp {
    * выбор уже сделан.
    */
   private widgetEdit: 'route' | 'direction' | 'stop' | null = 'route';
+
+  /** Оформление виджета: тема, прозрачность, акцент. */
+  private widgetLook: WidgetLook = loadWidgetLook();
 
   private refs: { root: HTMLElement; topbar: HTMLElement; sheet: HTMLElement; tabbar: HTMLElement } | null = null;
   /** Какой экран сейчас нарисован в листе — чтобы отличить обновление от перехода. */
@@ -1411,6 +1513,132 @@ export class BusApp {
       }
     }
 
+    // ---- Оформление ----
+    // Тема, прозрачность и акцент: пользователь видит мини-копию виджета и
+    // крутит вид, не трогая выбранную остановку. Настройка уходит в нативный
+    // виджет сразу (мост BusBusWidget.look), а в вебе запомнится до установки.
+    const lookCard = h('div', { class: 'card widget-look' });
+    lookCard.append(h('div', { class: 'row__title' }, 'Оформление'));
+    lookCard.append(
+      h(
+        'div',
+        { class: 'card__hint', style: { marginTop: '4px' } },
+        'Тема, прозрачность и цвет акцента — так виджет будет выглядеть на рабочем столе.',
+      ),
+    );
+
+    const paletteNow = () => {
+      const base = resolvePalette(this.widgetLook.theme, this.store.get().theme);
+      return { ...base, accent: this.widgetLook.accent || base.accent };
+    };
+    const rgba = (hex: string, alpha: number) => {
+      const h = hex.replace('#', '');
+      const r = parseInt(h.slice(0, 2), 16);
+      const g = parseInt(h.slice(2, 4), 16);
+      const b = parseInt(h.slice(4, 6), 16);
+      return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+    };
+
+    const previewCard = h('div', { class: 'widget-look__card' });
+    const previewBadge = h('span', { class: 'widget-look__badge' }, route?.number ?? '50');
+    const previewTitle = h('span', { class: 'widget-look__title' }, cfg.stop || 'Остановка');
+    const previewTime = h('span', { class: 'widget-look__time' }, 'через 4 мин');
+    const previewClock = h('span', { class: 'widget-look__clock' }, 'в 12:44');
+    const previewSub = h('span', { class: 'widget-look__sub' }, 'борт 1234 · едет к «Садовая ул.» · через 3 остановки');
+    previewCard.append(
+      h('span', { class: 'widget-look__row' }, previewBadge, previewTitle),
+      h('span', { class: 'widget-look__row widget-look__row--time' }, previewTime, previewClock),
+      previewSub,
+    );
+    const previewWall = h(
+      'div',
+      { class: 'widget-look__wall' },
+      previewCard,
+      h('div', { class: 'widget-look__hint' }, 'обои телефона просвечивают сквозь плашку'),
+    );
+    lookCard.append(previewWall);
+
+    const themeChips: HTMLButtonElement[] = [];
+    const alphaChips: HTMLButtonElement[] = [];
+    const accentChips: HTMLButtonElement[] = [];
+
+    const paintLook = () => {
+      const p = paletteNow();
+      const a = this.widgetLook.alpha / 100;
+      previewCard.style.background = rgba(p.bg, a);
+      previewCard.style.borderColor = rgba(p.line, Math.min(1, a + 0.15));
+      previewCard.style.color = p.ink;
+      previewTitle.style.color = p.ink;
+      previewTime.style.color = p.accent;
+      previewClock.style.color = p.ink;
+      previewSub.style.color = p.muted;
+      previewBadge.style.background = KIND_COLOR[route?.kind ?? 'bus'];
+      for (const [chip, id] of themeChips.map((c, i) => [c, WIDGET_THEMES[i].id] as const)) {
+        chip.classList.toggle('chip--active', this.widgetLook.theme === id);
+      }
+      for (const [chip, value] of alphaChips.map((c, i) => [c, WIDGET_ALPHAS[i]] as const)) {
+        chip.classList.toggle('chip--active', this.widgetLook.alpha === value);
+      }
+      for (const [chip, value] of accentChips.map((c, i) => [c, WIDGET_ACCENTS[i].color] as const)) {
+        chip.classList.toggle('chip--active', this.widgetLook.accent === value);
+      }
+    };
+
+    const themeRow = h('div', { class: 'chip-row chip-row--wrap', style: { marginTop: '10px' } });
+    for (const t of WIDGET_THEMES) {
+      const chip = h('button', {
+        class: 'chip',
+        type: 'button',
+        onClick: () => {
+          this.widgetLook = { ...this.widgetLook, theme: t.id };
+          paintLook();
+          this.applyWidgetLook();
+        },
+      }, t.label) as HTMLButtonElement;
+      themeChips.push(chip);
+      themeRow.append(chip);
+    }
+    lookCard.append(h('div', { class: 'card__hint', style: { marginTop: '12px' } }, 'Тема'), themeRow);
+
+    const alphaRow = h('div', { class: 'chip-row chip-row--wrap', style: { marginTop: '8px' } });
+    for (const value of WIDGET_ALPHAS) {
+      const chip = h('button', {
+        class: 'chip',
+        type: 'button',
+        onClick: () => {
+          this.widgetLook = { ...this.widgetLook, alpha: value };
+          paintLook();
+          this.applyWidgetLook();
+        },
+      }, `${value}%`) as HTMLButtonElement;
+      alphaChips.push(chip);
+      alphaRow.append(chip);
+    }
+    lookCard.append(h('div', { class: 'card__hint', style: { marginTop: '10px' } }, 'Прозрачность плашки'), alphaRow);
+
+    const accentRow = h('div', { class: 'chip-row chip-row--wrap', style: { marginTop: '8px' } });
+    for (const a of WIDGET_ACCENTS) {
+      const chip = h(
+        'button',
+        {
+          class: 'chip chip--accent',
+          type: 'button',
+          onClick: () => {
+            this.widgetLook = { ...this.widgetLook, accent: a.color };
+            paintLook();
+            this.applyWidgetLook();
+          },
+        },
+        a.color ? h('span', { class: 'chip__dot', style: { background: a.color } }) : null,
+        a.label,
+      ) as HTMLButtonElement;
+      accentChips.push(chip);
+      accentRow.append(chip);
+    }
+    lookCard.append(h('div', { class: 'card__hint', style: { marginTop: '10px' } }, 'Акцент: время и точка машины'), accentRow);
+    paintLook();
+    body.append(lookCard);
+
     // ---- Итог ----
     const ready = !!cfg.routeId && !!cfg.stop;
     const finalCard = h('div', { class: 'card' });
@@ -1505,6 +1733,36 @@ export class BusApp {
    * Сохранить настройку виджета и попросить Android добавить его на стол.
    * В вебе настройка просто запоминается — она пригодится после установки.
    */
+  /** Текущее оформление виджета — в том виде, в каком его ждёт APK. */
+  private widgetLookPayload(): Record<string, string | number> {
+    const base = resolvePalette(this.widgetLook.theme, this.store.get().theme);
+    return {
+      theme: this.widgetLook.theme,
+      alpha: this.widgetLook.alpha,
+      bg: base.bg,
+      ink: base.ink,
+      muted: base.muted,
+      line: base.line,
+      accent: this.widgetLook.accent || base.accent,
+    };
+  }
+
+  /** Отправить оформление в нативный виджет: не требует выбранной остановки. */
+  private applyWidgetLook(): void {
+    try {
+      localStorage.setItem(WIDGET_LOOK_KEY, JSON.stringify(this.widgetLook));
+    } catch {
+      /* приватный режим — не критично */
+    }
+    const bridge = (window as unknown as { BusBusWidget?: { look?: (json: string) => string } }).BusBusWidget;
+    if (!bridge?.look) return;
+    try {
+      bridge.look(JSON.stringify(this.widgetLookPayload()));
+    } catch {
+      /* старый APK без метода — применится при сохранении виджета */
+    }
+  }
+
   private saveWidget(): void {
     const cfg = this.widgetCfg;
     const route = this.routes.find((r) => r.id === cfg.routeId);
@@ -1522,6 +1780,7 @@ export class BusApp {
       direction: cfg.direction,
       dirLabel: terminus,
       title: `${route.number} · ${cfg.stop}`,
+      ...this.widgetLookPayload(),
     };
     const bridge = (window as unknown as { BusBusWidget?: { configure?: (json: string) => string; pin?: () => boolean } }).BusBusWidget;
     if (!bridge?.configure) {
@@ -2237,6 +2496,8 @@ export class BusApp {
           onClick: () => {
             this.store.set({ theme: id as typeof s.theme });
             this.applyTheme();
+            // Виджет с темой «как в приложении» перекрашиваем вместе с темой.
+            if (this.widgetLook.theme === 'auto' && this.opts.platform === 'android') this.applyWidgetLook();
             this.renderSheet();
           },
         },
