@@ -95,7 +95,10 @@ export function krkQueryOf(number: string, kind: TransportKind): string {
     case 'tram':
       return `${base}тр`;
     case 'electro':
-      return `${base}э`;
+      // Порталу электробус нужен БЕЗ суффикса: m=1 отдаёт ts_type_id=7
+      // («ЭЛЕКТРОБУС»), а m=1э — пустой ответ. Из-за этого электробуса
+      // в приложении не было вовсе.
+      return base;
     default:
       return base;
   }

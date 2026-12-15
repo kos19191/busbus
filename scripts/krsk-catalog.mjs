@@ -33,7 +33,10 @@ const TYPES = [
   },
   { kind: 'trolley', numbers: ['4т', '5т', '6т', '13т', '15т'] },
   { kind: 'tram', numbers: ['2тр', '4тр', '5тр', '6тр', '7тр'] },
-  { kind: 'electro', numbers: ['1э'] },
+  // Электробус на портале запрашивается без суффикса: m=1 (ts_type_id=7).
+  // С суффиксом «1э» портал отвечает пустым списком, поэтому в каталог
+  // электробус раньше не попадал.
+  { kind: 'electro', numbers: ['1'] },
 ];
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
