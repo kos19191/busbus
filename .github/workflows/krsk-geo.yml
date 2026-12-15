@@ -1,0 +1,38 @@
+name: krsk-geo
+
+# Координаты остановок Красноярска из OpenStreetMap: у портала их нет,
+# а без них не построить «остановки рядом со мной».
+on:
+  workflow_dispatch:
+  push:
+    branches: [arena/e840c013-busbus]
+    paths:
+      - 'scripts/krsk-geo.mjs'
+      - '.github/workflows/krsk-geo.yml'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: krsk-geo
+  cancel-in-progress: true
+
+jobs:
+  geo:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Build stop coordinates
+        run: node scripts/krsk-geo.mjs
+      - name: Commit coordinates
+        run: |
+          git config user.name "Arena Agent"
+          git config user.email "agent@arena.ai"
+          test -s core/src/data/krsk-geo.json || { echo "координаты пусты"; exit 1; }
+          node -e "const g=require('./core/src/data/krsk-geo.json'); if(g.stats.matched<400){console.error('сопоставлено мало:', g.stats.matched);process.exit(1)}"
+          git add core/src/data/krsk-geo.json
+          git commit -m "data: координаты остановок Красноярска $(date -u +%F)" || exit 0
+          git push origin HEAD:refs/heads/arena/e840c013-busbus
