@@ -1234,7 +1234,7 @@ export class BusApp {
         if (!this.picker) return;
         const message =
           err.code === err.PERMISSION_DENIED
-            ? 'Доступ к геолокации запрещён. Разрешите его в настройках телефона для BusBus.'
+            ? 'Доступ к геолокации запрещён. Разрешите его в настройках телефона для KrasBus.'
             : err.code === err.POSITION_UNAVAILABLE
               ? 'Позиция недоступна: включите GPS или выйдите на улицу.'
               : 'Не удалось определить позицию — попробуйте ещё раз.';
@@ -1961,7 +1961,7 @@ export class BusApp {
       this.near = {
         status: 'error',
         stops: [],
-        error: 'Телефон не отдаёт геолокацию. Проверьте, что включён GPS и разрешён доступ для BusBus.',
+        error: 'Телефон не отдаёт геолокацию. Проверьте, что включён GPS и разрешён доступ для KrasBus.',
       };
       this.renderSheet();
       return;
@@ -1983,7 +1983,7 @@ export class BusApp {
       (err) => {
         const message =
           err.code === err.PERMISSION_DENIED
-            ? 'Доступ к геолокации запрещён. Разрешите его в настройках телефона для BusBus.'
+            ? 'Доступ к геолокации запрещён. Разрешите его в настройках телефона для KrasBus.'
             : err.code === err.POSITION_UNAVAILABLE
               ? 'Позиция недоступна: включите GPS или выйдите на улицу.'
               : 'Не удалось определить позицию — попробуйте ещё раз.';
@@ -2711,7 +2711,7 @@ export class BusApp {
           upd.release
             ? updateButton('Что нового', () => {
                 const notes = (upd.release?.notes ?? '').replace(/^#.*$/m, '').trim();
-                void alertDialog(`BusBus ${upd.release?.version}`, notes || 'Описание релиза — на GitHub.');
+                void alertDialog(`KrasBus ${upd.release?.version}`, notes || 'Описание релиза — на GitHub.');
               })
             : null,
         ),
@@ -2723,7 +2723,7 @@ export class BusApp {
       h(
         'div',
         { class: 'card' },
-        h('div', { class: 'row__title' }, `BusBus${this.opts.version ? ' · ' + this.opts.version : ''}`),
+        h('div', { class: 'row__title' }, `KrasBus${this.opts.version ? ' · ' + this.opts.version : ''}`),
         h('div', { class: 'card__hint', style: { marginTop: '6px' } }, 'Без рекламы и слежки. Данные — официальный портал Красноярска. Проект не связан с перевозчиками.'),
         h(
           'div',
@@ -2861,7 +2861,7 @@ export class BusApp {
           status: 'ready',
           message: 'Разрешите установку из этого источника и нажмите «Скачать и установить» снова.',
         };
-        this.toast('Разрешите установку приложений для BusBus');
+        this.toast('Разрешите установку приложений для KrasBus');
         this.renderSheet();
       },
       onError: (message: string) => {
@@ -2873,7 +2873,7 @@ export class BusApp {
       onSignatureMismatch: () => {
         const text =
           'Обновление подписано другим ключом, поэтому поставить его поверх нельзя: Android видит конфликт пакетов. ' +
-          'Один раз удалите BusBus (закладки и настройки при этом пропадут) и установите APK заново со страницы релиза — ' +
+          'Один раз удалите KrasBus (закладки и настройки при этом пропадут) и установите APK заново со страницы релиза — ' +
           'дальше обновления будут ставиться сами, без удаления.';
         this.update = { status: 'error', message: 'Нужна переустановка: у установленной версии другая подпись.' };
         this.renderSheet();

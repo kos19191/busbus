@@ -76,6 +76,17 @@ public class BusbusWidgetProvider extends AppWidgetProvider {
     /** Сколько строк шкалы остановок в виджете (совпадает с layout). */
     private static final int ROWS = 4;
 
+    /**
+     * Предел стороны растрового фона в пикселях.
+     *
+     * RemoteViews передаются в лаунчер через Binder, а там лимит около 1 МБ на
+     * транзакцию. Полноразмерный ARGB-фон на виджете 4×3 в трети случаев
+     * превышал его, и Android вместо плашки показывал «не удаётся загрузить
+     * виджет». Поэтому карточка рисуется уменьшенной и растягивается
+     * ImageView — углы скругления от этого не страдают.
+     */
+    private static final int MAX_CARD_PX = 256;
+
     /** Когда виджет последний раз ходил за прогнозом: чтобы не частить. */
     private static long lastRefreshAt = 0L;
 
@@ -284,7 +295,7 @@ public class BusbusWidgetProvider extends AppWidgetProvider {
             conn.setConnectTimeout(TIMEOUT_MS);
             conn.setReadTimeout(TIMEOUT_MS);
             conn.setRequestProperty("Accept", "application/json, */*");
-            conn.setRequestProperty("User-Agent", "BusBus/" + BuildConfig.VERSION_NAME + " (widget)");
+            conn.setRequestProperty("User-Agent", "KrasBus/" + BuildConfig.VERSION_NAME + " (widget)");
             int code = conn.getResponseCode();
             if (code != 200) throw new Exception("HTTP " + code);
             InputStream in = conn.getInputStream();
@@ -461,7 +472,7 @@ public class BusbusWidgetProvider extends AppWidgetProvider {
             conn.setConnectTimeout(TIMEOUT_MS);
             conn.setReadTimeout(TIMEOUT_MS);
             conn.setRequestProperty("Accept", "application/json");
-            conn.setRequestProperty("User-Agent", "BusBus/" + BuildConfig.VERSION_NAME + " (widget)");
+            conn.setRequestProperty("User-Agent", "KrasBus/" + BuildConfig.VERSION_NAME + " (widget)");
             if (conn.getResponseCode() != 200) return cached;
             StringBuilder sb = new StringBuilder();
             BufferedReader reader = new BufferedReader(new InputStreamReader(conn.getInputStream(), "UTF-8"));
@@ -567,12 +578,17 @@ public class BusbusWidgetProvider extends AppWidgetProvider {
     /** Скруглённая карточка нужного цвета и размера — фон виджета. */
     private static Bitmap cardBitmap(Context ctx, int widthDp, int heightDp, Look look) {
         float density = ctx.getResources().getDisplayMetrics().density;
-        int w = Math.max(1, Math.round(widthDp * density));
-        int h = Math.max(1, Math.round(heightDp * density));
+        float wantW = Math.max(1f, widthDp * density);
+        float wantH = Math.max(1f, heightDp * density);
+        // Уменьшаем картинку, чтобы RemoteViews точно влезли в Binder.
+        float scale = Math.min(1f, MAX_CARD_PX / Math.max(wantW, wantH));
+        int w = Math.max(2, Math.round(wantW * scale));
+        int h = Math.max(2, Math.round(wantH * scale));
+
         Bitmap bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
         Canvas canvas = new Canvas(bitmap);
         Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        float radius = 20f * density;
+        float radius = 20f * density * scale;
         Path path = new Path();
         path.addRoundRect(new RectF(0, 0, w, h), radius, radius, Path.Direction.CW);
 
@@ -581,9 +597,11 @@ public class BusbusWidgetProvider extends AppWidgetProvider {
         canvas.drawPath(path, paint);
 
         paint.setStyle(Paint.Style.STROKE);
-        paint.setStrokeWidth(Math.max(1f, density));
+        paint.setStrokeWidth(Math.max(1f, density * scale));
         paint.setColor(look.lineColor());
         canvas.drawPath(path, paint);
+        // Сглаживание при растяжении: ImageView масштабирует билинейно.
+        paint.setFilterBitmap(true);
         return bitmap;
     }
 
@@ -678,7 +696,7 @@ public class BusbusWidgetProvider extends AppWidgetProvider {
         String badge = sp.getString("routeNumber", "");
         String kind = sp.getString("kind", "bus");
         boolean configured = !sp.getString("stop", "").isEmpty() && !sp.getString("query", "").isEmpty();
-        if (title.isEmpty()) title = configured ? "BusBus" : "BusBus";
+        if (title.isEmpty()) title = "KrasBus";
 
         RemoteViews views = new RemoteViews(context.getPackageName(), R.layout.widget_busbus);
 

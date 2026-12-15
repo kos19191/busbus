@@ -41,7 +41,7 @@ function androidAssets(): Plugin {
       }
       // служебная метка версии — пригодится в «Настройках» и для отладки
       writeFileSync(join(out, 'version.txt'), pkg.version, 'utf8');
-      console.log(`BusBus ${pkg.version}: single-file bundle → apk/app/src/main/assets/index.html`);
+      console.log(`KrasBus ${pkg.version}: single-file bundle → apk/app/src/main/assets/index.html`);
     },
   };
 }
