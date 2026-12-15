@@ -1,44 +1,53 @@
 #!/usr/bin/env bash
-# Диагностика портала: электробусы, координаты остановок, доступность OSM для GPS.
+# Вторая проба: список маршрутов портала (электробус) и остановки OSM по bbox.
 set -u
 BASE="https://mu-kgt.ru/informing/wap/marsh/"
-UA="BusBus/1.3.8 (probe)"
+UA="BusBus/1.4.0 (probe)"
 say() { echo; echo "########## $* ##########"; }
 
-say "1. ГЛАВНАЯ WAP-СТРАНИЦА"
-curl -sS -m 60 -A "$UA" "$BASE" -o page.html || true
-wc -c page.html || true
-echo "--- упоминания электробуса:"
-grep -oiE '.{60}(электробус|электр|>э[0-9]|[0-9]э).{60}' page.html | head -20 || true
-echo "--- списки маршрутов (ссылки m=):"
-grep -oE 'm=[A-Za-z0-9%-]+' page.html | sort -u | head -40 || true
-echo "--- найденные json/js:"
-grep -oE '"[^"]+\.(json|js)[^"]*"' page.html | sort -u | head -20 || true
+say "1. JS ПОРТАЛА: как грузится список маршрутов"
+curl -sS -m 60 -A "$UA" "https://mu-kgt.ru/informing/wap/marsh/js/marsh.min.js?1797305445" -o marsh.js || true
+wc -c marsh.js || true
+echo "--- action=:"
+grep -oE 'action=[A-Za-z_]+' marsh.js | sort -u | head -20 || true
+echo "--- url-подобные строки:"
+grep -oE '"[^"]*(ajax|list|route|marsh)[^"]*"' marsh.js | sort -u | head -30 || true
+echo "--- типы транспорта:"
+grep -oiE '.{40}(elbus|electro|ts_type).{60}' marsh.js | head -10 || true
 
-say "2. КАНДИДАТЫ ЭЛЕКТРОБУСА"
-for q in 1э э1 2э э2 3э э3 4э э4 5э э5 6э э6 7э э7 8э э8 9э э9 10э э10; do
-  enc=$(printf %s "$q" | od -An -tx1 | tr -d ' \n' | sed 's/../%&/g')
-  code=$(curl -sS -m 30 -A "$UA" -o "q_$q.json" -w '%{http_code}' "$BASE?m=$enc&action=getMarshData" || echo ERR)
-  size=$(wc -c < "q_$q.json" 2>/dev/null || echo 0)
-  stops=$(grep -o '"obj":"stop"' "q_$q.json" 2>/dev/null | wc -l)
-  title=$(grep -oE '"marsh_title":"[^"]*"' "q_$q.json" 2>/dev/null | head -1)
-  echo "$q: http=$code bytes=$size стоп-строк=$stops $title"
+say "2. СТРАНИЦА С КНОПКОЙ ЭЛЕКТРОБУСА"
+curl -sS -m 60 -A "$UA" "$BASE" -o page.html || true
+echo "--- окружение кнопки:"
+grep -oiE '.{200}elbus.{300}' page.html | head -3 || true
+echo "--- data-атрибуты:"
+grep -oE 'data-[a-z-]+="[^"]*"' page.html | sort -u | head -30 || true
+
+say "3. ВОЗМОЖНЫЕ ЭНДПОИНТЫ СПИСКА"
+for a in getRoutes getRouteList getMarshList getList listroute getTypeList getMarsh; do
+  code=$(curl -sS -m 25 -A "$UA" -o "e_$a.json" -w '%{http_code}' "$BASE?action=$a" || echo ERR)
+  echo "$a: http=$code bytes=$(wc -c < "e_$a.json" 2>/dev/null || echo 0) $(head -c 120 "e_$a.json" 2>/dev/null)"
 done
 
-say "3. КООРДИНАТЫ В ОТВЕТЕ ПОРТАЛА (маршрут 21)"
-curl -sS -m 60 -A "$UA" "$BASE?m=21&action=getMarshData" -o r21.json || true
-echo "есть ли lat/lon:"
-grep -oiE '"(lat|lon|lng|latitude|longitude|x|y)":[0-9.]+' r21.json | sort -u | head -10 || true
-echo "ключи верхнего уровня:"
-grep -oE '"[a-z_]+":' r21.json | sort -u | head -40 || true
-
-say "4. OSM (Overpass): остановки Красноярска с координатами"
-QUERY='[out:json][timeout:60];area["name:ru"="Красноярск"]["admin_level"="4"]->.a;(node["highway"="bus_stop"](area.a);node["public_transport"="platform"](area.a););out tags center 5;'
-curl -sS -m 90 -A "$UA" --data-urlencode "data=$QUERY" "https://overpass-api.de/api/interpreter" -o osm.json || true
+say "4. OSM OVERPASS по bbox Красноярска"
+Q='[out:json][timeout:120];(node["highway"="bus_stop"](55.90,92.60,56.15,93.20);node["public_transport"="platform"]["bus"="yes"](55.90,92.60,56.15,93.20);node["highway"="bus_station"](55.90,92.60,56.15,93.20););out tags center;'
+curl -sS -m 150 -A "$UA" --data-urlencode "data=$Q" "https://overpass-api.de/api/interpreter" -o osm.json || true
 wc -c osm.json || true
-head -c 800 osm.json || true
+node -e '
+const fs=require("fs");
+try{
+  const d=JSON.parse(fs.readFileSync("osm.json","utf8"));
+  const els=d.elements||[];
+  console.log("элементов:", els.length);
+  const named=els.filter(e=>e.tags&&e.tags.name);
+  console.log("с названием:", named.length);
+  const names=[...new Set(named.map(e=>e.tags.name))];
+  console.log("уникальных названий:", names.length);
+  console.log("примеры:", names.slice(0,15).join(" | "));
+  const dup=names.filter(n=>named.filter(e=>e.tags.name===n).length>1).length;
+  console.log("названий, встречающихся несколько раз:", dup);
+}catch(e){console.log("parse error", e.message);}
+' || true
 
-say "5. NOMINATIM: геокодирование остановки по названию"
-curl -sS -m 30 -A "$UA" "https://nominatim.openstreetmap.org/search?q=%D0%94%D0%B2%D0%BE%D1%80%D0%B5%D1%86%20%D1%82%D1%80%D1%83%D0%B4%D0%B0%2C%20%D0%9A%D1%80%D0%B0%D1%81%D0%BD%D0%BE%D1%8F%D1%80%D1%81%D0%BA&format=json&limit=3" -o nominatim.json || true
-wc -c nominatim.json || true
-head -c 600 nominatim.json || true
+say "5. ELECTROBUS: id типов в ответе портала"
+curl -sS -m 40 -A "$UA" "$BASE?m=1&action=getMarshData" -o r1.json || true
+echo "m=1: bytes=$(wc -c < r1.json 2>/dev/null || echo 0) $(grep -oE '"ts_type_title":"[^"]*"|"marsh_title":"[^"]*"' r1.json 2>/dev/null | head -3)"
