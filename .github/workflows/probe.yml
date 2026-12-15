@@ -22,6 +22,11 @@ jobs:
           git config user.email "agent@arena.ai"
           mkdir -p ci
           cp probe_out.txt ci/probe_out.txt
-          git add -f ci/probe_out.txt ci/krk_*.json core/src/data/krsk-routes.json 2>/dev/null || true
+          # ВАЖНО: git add падает целиком, если хоть один путь не совпал с файлом
+          # (krk_*.json появляется не всегда), поэтому добавляем по одному.
+          git add -f ci/probe_out.txt || true
+          for f in ci/krk_*.json core/src/data/krsk-routes.json; do
+            if [ -f "$f" ]; then git add -f "$f"; fi
+          done
           git commit -m "ci: probe results" || true
           git push origin HEAD:refs/heads/ci/probe --force
