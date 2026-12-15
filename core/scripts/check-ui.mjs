@@ -525,12 +525,58 @@ homeBtn?.click();
 await wait();
 ok($$('.route-tile').length > 0, '«На главную» возвращает к списку маршрутов');
 
+// Данные портала не изменились — экран не пересобирается (меньше работы
+// процессору и меньше нагрева), но подпись «Обновлено» всё равно свежая.
+const tileForIdle = await waitFor(() => ($$('.route-tile').length ? $$('.route-tile')[0] : null));
+tileForIdle?.click();
+await waitFor(() => ($$('.line__dir').length === 2 ? true : null));
+const idleRoute = app.selected?.route;
+if (idleRoute) {
+  const dir = app.direction;
+  const fixedVehicles = [
+    { id: 'v-1', routeId: idleRoute.id, routeNumber: idleRoute.number, direction: dir, stopIndex: 3, meters: 120 },
+  ];
+  const fixedStops = [{ name: 'Первая', eta: { stop: 'Первая', minutes: 4 } },
+    { name: 'Вторая', eta: { stop: 'Вторая', minutes: 7 } }];
+  const fixedProvider = {
+    mode: 'live',
+    invalidate() {},
+    async vehicles() { return fixedVehicles; },
+    async routeStops() { return fixedStops; },
+  };
+  const busProvider = app.provider;
+  app.provider = fixedProvider;
+  const render = app.renderSheet.bind(app);
+  let renders = 0;
+  app.renderSheet = () => { renders += 1; render(); };
+  await app.refresh();
+  // Портим подпись вручную: если после обновления она снова про время, значит
+  // текст обновился без перерисовки экрана.
+  const foot = $('.sheet__foot');
+  if (foot?.firstChild) foot.firstChild.textContent = 'подпись стёрта';
+  renders = 0;
+  await app.refresh();
+  ok(renders === 0, 'если данные те же, экран не пересобирается', String(renders));
+  ok((foot?.firstChild?.textContent ?? '').startsWith('Обновлено'),
+    'подпись об обновлении при этом обновляется', foot?.firstChild?.textContent ?? '');
+  app.renderSheet = render;
+  app.provider = busProvider;
+}
+
 // Нативные проверки: сеть уходит из потока интерфейса, виджет не копит очереди.
 const mainJava = readFileSync(join(root, 'apk/app/src/main/java/ru/busbus/app/MainActivity.java'), 'utf8');
 ok(mainJava.includes('httpGetAsync'), 'сетевые запросы уходят из потока интерфейса (async-мост)');
 ok(/setConnectTimeout\(8000\)/.test(mainJava), 'таймаут соединения короче — мёртвая сеть не держит минуту');
 ok(/private static boolean refreshing/.test(widgetJava), 'виджет не копит обновления очередью');
 ok(/TIMEOUT_MS = 8000/.test(widgetJava), 'у виджета тоже короткий таймаут');
+
+// Энергопотребление: в фоне страница останавливается, прогнозы не запрашиваются
+// чаще раза в минуту (иначе каждые 15 секунд уходило по два запроса).
+const appSource = readFileSync(join(root, 'core/src/ui/app.ts'), 'utf8');
+ok(/webView\.onPause\(\)/.test(mainJava), 'в фоне WebView останавливается — опрос не идёт зря');
+ok(/webView\.onResume\(\)/.test(mainJava), 'при возврате страница снова оживает');
+ok(/dataSignature/.test(appSource) && /touchFooter/.test(appSource),
+  'если данные не изменились, экран не пересобирается');
 
 ok(errors.length === 0, 'ошибок в консоли нет', errors.join('; '));
 

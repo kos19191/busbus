@@ -449,11 +449,27 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        // Живая страница: таймеры автообновления снова тикают.
+        if (webView != null) webView.onResume();
         try {
             BusbusWidgetProvider.refreshIfStale(this, 5 * 60 * 1000L);
         } catch (Exception ignored) {
             // виджет — не повод падать приложению
         }
+    }
+
+    /**
+     * Уход в фон останавливает страницу (и её таймеры).
+     *
+     * Раньше WebView продолжал жить и мог продолжать опрос портала в фоне —
+     * это лишний расход батареи и трафика без всякой пользы: данных никто не
+     * видит. При возврате onResume поднимает страницу, а ядро перезапускает
+     * автообновление само.
+     */
+    @Override
+    protected void onPause() {
+        if (webView != null) webView.onPause();
+        super.onPause();
     }
 
     /**

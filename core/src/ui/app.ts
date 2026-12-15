@@ -580,6 +580,10 @@ export class BusApp {
   /** Номер текущего запроса: ответ устаревшего запроса не должен перебивать свежий. */
   private refreshSeq = 0;
 
+  /** Отпечаток последних данных: если не изменился, экран не перерисовываем. */
+  private lastSignature = '';
+
+
   async refresh(force = false): Promise<void> {
     const route = this.currentRoute();
     if (!route) return;
@@ -591,9 +595,10 @@ export class BusApp {
       this.renderSheet();
     }
     const fresh = () => seq === this.refreshSeq;
+    let rerender = force;
     try {
-      // Остановки с прогнозами тоже освежаем: иначе время прибытия «замерзает»
-      // на моменте открытия маршрута, хотя машины уже уехали.
+      // Обе выборки идут из одного ответа портала: провайдер держит его в
+      // кэше несколько секунд, так что лишнего запроса вторая не делает.
       const [vehicles, stops] = await Promise.all([
         this.provider.vehicles(route),
         this.provider.routeStops(route, this.direction).catch(() => null),
@@ -603,6 +608,14 @@ export class BusApp {
       if (!fresh()) return;
       // Остановки чужой стороны тоже не подставляем
       if (stops && stops.length && route.id === this.selected.route?.id) this.stops = stops;
+      // Если портал вернул то же самое (ночью, без движения), полную
+      // перерисовку не делаем: DOM на 500 КБ пересобирается зря, а на телефоне
+      // это лишняя работа процессора и лишний нагрев.
+      const signature = this.dataSignature(vehicles, stops ?? this.stops);
+      const changed = signature !== this.lastSignature;
+      this.lastSignature = signature;
+      const wasLoading = this.vehiclesStatus !== 'ok' || this.vehiclesError !== undefined;
+      const viewBefore = this.view;
       this.vehicles = vehicles;
       this.vehiclesStatus = 'ok';
       this.vehiclesError = undefined;
@@ -613,12 +626,42 @@ export class BusApp {
         this.view = 'route';
         this.selectedVehicleId = null;
       }
+      if (changed || wasLoading || this.view !== viewBefore) rerender = true;
     } catch (e) {
       if (!fresh()) return;
       this.vehiclesStatus = 'error';
       this.vehiclesError = (e as Error).message;
+      this.renderSheet();
+      return;
     }
-    this.renderSheet();
+    if (rerender) this.renderSheet();
+    else this.touchFooter();
+  }
+
+  /** Отпечаток данных: меняется только когда на линии что-то реально изменилось. */
+  private dataSignature(vehicles: Vehicle[], stops: RouteStop[]): string {
+    const v = vehicles.map((x) => `${x.id}:${x.direction}:${x.stopIndex}:${x.meters ?? ''}`).join(',');
+    const s = stops.map((x) => `${x.name}:${x.eta?.minutes ?? ''}`).join(',');
+    return `${v}|${s}`;
+  }
+
+  /** Обновить подпись «Обновлено …», не перерисовывая весь экран. */
+  private touchFooter(): void {
+    const foot = this.refs?.sheet.querySelector('.sheet__foot');
+    if (!foot) return;
+    const node = foot.firstChild;
+    if (node && node.nodeType === 3) node.textContent = this.footText();
+  }
+
+  /** Текст подвала экрана маршрута: откуда данные и когда обновлялись. */
+  private footText(): string {
+    if ((this.provider as unknown as { snapshots?: boolean }).snapshots) {
+      return `Срез данных на ${this.staleSince ? timeText(this.staleSince) : '—'} · обновляется каждые 10 минут`;
+    }
+    if (this.lastUpdate) {
+      return `Обновлено ${timeText(this.lastUpdate)}${this.provider.mode === 'live' ? ' · портал mu-kgt.ru' : ''}`;
+    }
+    return 'Загружаем данные…';
   }
 
   /**
@@ -2255,11 +2298,7 @@ export class BusApp {
       h(
         'div',
         { class: 'sheet__foot' },
-        (this.provider as unknown as { snapshots?: boolean }).snapshots
-          ? `Срез данных на ${this.staleSince ? timeText(this.staleSince) : '—'} · обновляется каждые 10 минут`
-          : this.lastUpdate
-            ? `Обновлено ${timeText(this.lastUpdate)}${this.provider.mode === 'live' ? ' · портал mu-kgt.ru' : ''}`
-            : 'Загружаем данные…',
+        this.footText(),
         this.provider.mode === 'demo' ? h('span', { class: 'badge badge--demo', style: { marginLeft: '8px' } }, 'демо') : null,
       ),
     );
