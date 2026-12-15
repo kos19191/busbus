@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360" viewBox="0 0 640 360">
+<rect width="100%" height="100%" fill="#1a2430"/>
+<rect x="0" y="0" width="640" height="360" rx="40" fill="#FFF6E9" stroke="#E6D9C4" stroke-width="2"/>
+<rect x="24" y="24" width="68" height="40" rx="14" fill="#ff7a1a"/>
+<text x="38.0" y="53.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="24.0" fill="#ffffff" font-weight="700" text-anchor="start" opacity="1">50</text>
+<text x="108.0" y="54.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="26.0" fill="#241D14" font-weight="700" text-anchor="start" opacity="1">Наб. р. Фонтанки</text>
+<circle cx="598" cy="44" r="18" fill="#0F9D6F" opacity="0.12"/>
+<text x="598.0" y="53.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="24.0" fill="#0F9D6F" font-weight="700" text-anchor="middle" opacity="1">↻</text>
+<text x="24.0" y="116.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="42.0" fill="#0F9D6F" font-weight="700" text-anchor="start" opacity="1">через 4 минуты</text>
+<text x="616.0" y="112.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="24.0" fill="#241D14" font-weight="700" text-anchor="end" opacity="1">в 12:44</text>
+<text x="24.0" y="150.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="20.0" fill="#8A7D6A" font-weight="400" text-anchor="start" opacity="1">борт 1234 · едет к «Садовая ул.» · через 3 остановки</text>
+<line x1="31.0" y1="180.0" x2="31.0" y2="201.0" stroke="#241D14" stroke-opacity="0.16" stroke-width="1.5"/>
+<circle cx="31.0" cy="176.0" r="6.4" fill="#ff7a1a" opacity="1"/>
+<text x="46.0" y="182.8" font-family="DejaVu Sans, Arial, sans-serif" font-size="20.0" fill="#241D14" font-weight="700" text-anchor="start" opacity="1">Садовая ул.</text>
+<text x="616.0" y="182.8" font-family="DejaVu Sans, Arial, sans-serif" font-size="19.0" fill="#241D14" font-weight="400" text-anchor="end" opacity="0.55">12:40</text>
+<line x1="31.0" y1="209.0" x2="31.0" y2="230.0" stroke="#241D14" stroke-opacity="0.16" stroke-width="1.5"/>
+<circle cx="31.0" cy="205.0" r="4.8" fill="#241D14" opacity="0.3"/>
+<text x="46.0" y="211.8" font-family="DejaVu Sans, Arial, sans-serif" font-size="20.0" fill="#241D14" font-weight="400" text-anchor="start" opacity="0.85">Лермонтовский пр.</text>
+<text x="616.0" y="211.8" font-family="DejaVu Sans, Arial, sans-serif" font-size="19.0" fill="#241D14" font-weight="400" text-anchor="end" opacity="0.55">12:43</text>
+<line x1="31.0" y1="238.0" x2="31.0" y2="259.0" stroke="#241D14" stroke-opacity="0.16" stroke-width="1.5"/>
+<circle cx="31.0" cy="234.0" r="4.8" fill="#241D14" opacity="0.3"/>
+<text x="46.0" y="240.8" font-family="DejaVu Sans, Arial, sans-serif" font-size="20.0" fill="#241D14" font-weight="400" text-anchor="start" opacity="0.85">Театральная пл.</text>
+<text x="616.0" y="240.8" font-family="DejaVu Sans, Arial, sans-serif" font-size="19.0" fill="#241D14" font-weight="400" text-anchor="end" opacity="0.55">12:47</text>
+<circle cx="31.0" cy="263.0" r="4.8" fill="#241D14" opacity="0.3"/>
+<text x="46.0" y="269.8" font-family="DejaVu Sans, Arial, sans-serif" font-size="20.0" fill="#241D14" font-weight="700" text-anchor="start" opacity="1">Наб. р. Фонтанки  — вы здесь</text>
+<text x="616.0" y="269.8" font-family="DejaVu Sans, Arial, sans-serif" font-size="19.0" fill="#241D14" font-weight="400" text-anchor="end" opacity="0.55">12:50</text>
+<text x="24.0" y="330.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="18.0" fill="#8A7D6A" font-weight="400" text-anchor="start" opacity="1">☀ +3° · ветер 2 м/с</text>
+<text x="616.0" y="330.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="18.0" fill="#8A7D6A" font-weight="400" text-anchor="end" opacity="1">к «А.С. «Малая Балканская ул.»»</text>
+</svg>
