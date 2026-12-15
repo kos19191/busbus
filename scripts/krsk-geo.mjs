@@ -27,25 +27,56 @@ const MIRRORS = [
 
 const UA = 'BusBus/1.4 (stop coordinates)';
 
-/** Общие слова, которые не различают остановку: ул./улица, пр./проспект и т.п. */
+/**
+ * Общие слова, которые не различают остановку: «ул.» и «улица» — одно и то же,
+ * поэтому в ключе их нет. Иначе «ул. Крупской» и «Улица Крупской» не совпадут.
+ */
 const GENERIC = new Set([
-  'ул', 'улица', 'пр', 'проспект', 'пр-т', 'пл', 'площадь', 'пер', 'переулок', 'ш', 'шоссе',
-  'д', 'дом', 'мкр', 'мкрн', 'микрорайон', 'пос', 'поселок', 'ст', 'станция', 'п', 'проезд',
-  'им', 'имени', 'конечная',
+  'ул', 'улица', 'пр', 'проспект', 'пр-т', 'пл', 'площадь', 'пер', 'переулок',
+  'ш', 'шоссе', 'б-р', 'бульвар', 'наб', 'набережная', 'проезд', 'туп', 'тупик', 'аллея',
+  'д', 'дом', 'мкр', 'мкрн', 'микрорайон', 'пос', 'поселок', 'ст', 'станция', 'п',
+  'им', 'имени', 'конечная', 'по', 'требованию',
 ]);
 
-/** Нормализованный вид названия: без кавычек, регистра, «ё» и общих слов. */
-export function normalizeStopName(raw) {
-  const base = String(raw ?? '')
+/**
+ * Нормализованный вид названия: без кавычек, регистра, «ё», знаков и общих слов.
+ *
+ * Дефис внутри слова сохраняем — «4-й микрорайон» не должен превращаться в
+ * «4 й микрорайон», иначе совпадения с OSM не будет.
+ */
+export function normalizeStopName(raw, stripParens = false) {
+  let base = String(raw ?? '')
     .toLowerCase()
-    .replace(/ё/g, 'е')
+    .replace(/ё/g, 'е');
+  if (stripParens) base = base.replace(/\([^)]*\)/g, ' ');
+  base = base
     .replace(/[«»"'`()]/g, ' ')
     .replace(/[.,:;!?]/g, ' ')
+    .replace(/[–—]/g, '-')
     .replace(/\s+/g, ' ')
     .trim();
-  const tokens = base.split(' ').filter((t) => t && !GENERIC.has(t));
-  // Римские/арабские номера и «1-я» остаются как есть — они как раз различают остановки
+    const tokens = base
+    .split(' ')
+    .filter((t) => t && !GENERIC.has(t) && !GENERIC.has(t.replace(/-/g, '')));
   return tokens.join(' ');
+}
+
+/**
+ * Точный ключ: без кавычек и знаков, но со всеми словами.
+ *
+ * Нужен там, где общее слово как раз и различает остановку: «4-й микрорайон»
+ * и «4-й микрорайон (ул. Славы)» совпадут именно по нему — из первого ключа
+ * слово «микрорайон» выброшено.
+ */
+export function exactStopName(raw, stripParens = false) {
+  let base = String(raw ?? '').toLowerCase().replace(/ё/g, 'е');
+  if (stripParens) base = base.replace(/\([^)]*\)/g, ' ');
+  return base
+    .replace(/[«»"'`()]/g, ' ')
+    .replace(/[.,:;!?]/g, ' ')
+    .replace(/[–—]/g, '-')
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
 async function fetchOverpass() {
@@ -102,8 +133,9 @@ console.log('названий в каталоге портала:', catalogNames
 const elements = await fetchOverpass();
 console.log('элементов OSM:', elements.length);
 
-/** Что есть в OSM: нормализованное имя → точки. */
+/** Что есть в OSM: оба вида ключа → точки. */
 const osmByNorm = new Map();
+const osmByExact = new Map();
 let named = 0;
 for (const el of elements) {
   const name = String(el.tags?.name ?? '').trim();
@@ -113,20 +145,41 @@ for (const el of elements) {
   const lon = el.lon ?? el.center?.lon;
   if (typeof lat !== 'number' || typeof lon !== 'number') continue;
   const norm = normalizeStopName(name);
-  if (!norm) continue;
-  if (!osmByNorm.has(norm)) osmByNorm.set(norm, []);
-  osmByNorm.get(norm).push([Number(lat.toFixed(6)), Number(lon.toFixed(6))]);
+  const point = [Number(lat.toFixed(6)), Number(lon.toFixed(6))];
+  if (norm) {
+    if (!osmByNorm.has(norm)) osmByNorm.set(norm, []);
+    osmByNorm.get(norm).push(point);
+  }
+  const exact = exactStopName(name);
+  if (exact) {
+    if (!osmByExact.has(exact)) osmByExact.set(exact, []);
+    osmByExact.get(exact).push(point);
+  }
 }
 console.log('остановок OSM с названием:', named, '| нормализованных ключей:', osmByNorm.size);
 
 const stops = [];
 const unmatched = [];
+const reasons = { short: 0, shortNoParens: 0, exact: 0, exactNoParens: 0, none: 0 };
 for (const name of [...catalogNames].sort((a, b) => a.localeCompare(b, 'ru'))) {
-  const norm = normalizeStopName(name);
-  const points = osmByNorm.get(norm);
-  if (points && points.length) stops.push({ name, points });
-  else unmatched.push(name);
+  // Портал пишет «4-й микрорайон (ул.Славы)», в OSM та же остановка —
+  // «4-й микрорайон». Поэтому пробуем четыре ключа по очереди.
+  const attempts = [
+    ['short', osmByNorm.get(normalizeStopName(name))],
+    ['shortNoParens', /\(/.test(name) ? osmByNorm.get(normalizeStopName(name, true)) : undefined],
+    ['exact', osmByExact.get(exactStopName(name))],
+    ['exactNoParens', /\(/.test(name) ? osmByExact.get(exactStopName(name, true)) : undefined],
+  ];
+  const hit = attempts.find(([, points]) => points && points.length);
+  if (hit) {
+    stops.push({ name, points: hit[1] });
+    reasons[hit[0]] += 1;
+  } else {
+    unmatched.push(name);
+    reasons.none += 1;
+  }
 }
+console.log('совпадения по типу:', JSON.stringify(reasons));
 
 const stats = {
   osmNodes: elements.length,
