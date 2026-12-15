@@ -12,6 +12,14 @@ export const NEAR_RADII = [200, 500, 1000];
 export const TILE_SCALE_MIN = 0.8;
 export const TILE_SCALE_MAX = 1.4;
 
+/** Размеры текста интерфейса: обычный, крупнее и совсем крупный. */
+export const APP_FONTS = [90, 100, 115, 130];
+
+export function normalizeAppFont(value: unknown, fallback = 100): number {
+  const n = Math.round(Number(value));
+  return APP_FONTS.includes(n) ? n : fallback;
+}
+
 export function normalizeTileScale(value: unknown, fallback = 1): number {
   const n = Number(value);
   if (!Number.isFinite(n) || n <= 0) return fallback;
@@ -23,6 +31,8 @@ export interface Settings {
   theme: ThemeId;
   /** Масштаб плиток маршрутов: 0.8…1.4 */
   tileScale: number;
+  /** Размер текста интерфейса, проценты: 90 / 100 / 115 / 130 */
+  appFont: number;
   /** Радиус поиска ближайших остановок, метры: 200 / 500 / 1000 */
   nearRadiusM: number;
   proxyEnabled: boolean;
@@ -80,6 +90,7 @@ const DEFAULTS: Settings = {
   theme: 'sand',
   // По просьбе пользователя плитки по умолчанию мельче — 80 %
   tileScale: 0.8,
+  appFont: 100,
   nearRadiusM: 500,
   proxyEnabled: false,
   proxyTemplate: 'https://api.allorigins.win/raw?url={url}',
@@ -127,6 +138,7 @@ export class Store {
     if (typeof this.state.showReturn !== 'boolean') this.state.showReturn = DEFAULTS.showReturn;
     if (!THEMES.includes(this.state.theme)) this.state.theme = DEFAULTS.theme;
     this.state.tileScale = normalizeTileScale(this.state.tileScale, DEFAULTS.tileScale);
+    this.state.appFont = normalizeAppFont(this.state.appFont, DEFAULTS.appFont);
     this.state.nearRadiusM = NEAR_RADII.includes(this.state.nearRadiusM) ? this.state.nearRadiusM : DEFAULTS.nearRadiusM;
     // Недавних маршрутов держим ровно четыре последних: раньше их копилось
     // восемь, и блок «Недавние» занимал пол-экрана, дублируя «Все маршруты».

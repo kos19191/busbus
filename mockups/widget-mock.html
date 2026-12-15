@@ -481,11 +481,11 @@
 
   function stopsHtml(b, dp, sp, st, accentNow) {
     const list = parsedStops(), m = mine(), bus = busAt();
-    // окно вокруг машины и моей остановки: моя остановка влезает всегда
+    // Как в приложении: показываем ближайшие остановки впереди машины
     const n = Math.max(1, b.count || 4);
-    let to = Math.min(list.length, Math.max(m, bus + 1));
-    let from = Math.max(0, to - n);
-    to = Math.min(list.length, from + n);
+    let from = Math.max(0, bus - 1);
+    let to = Math.min(list.length, from + n);
+    from = Math.max(0, Math.min(from, to - n));
     const win = list.slice(from, to);
 
     const rows = win.map((s, i) => {
@@ -498,9 +498,9 @@
       return `<div class="${cls.join(' ')}" style="font-size:${dp(b.size)};line-height:1.5">
         <span class="st__rail" style="width:${dp(b.size)}">
           ${st.rails ? '<span class="st__line"></span>' : ''}
-          <span class="st__dot" style="width:${dot}px;height:${dot}px;${idx === bus ? `opacity:1;background:${accentNow}` : ''}"></span>
+          ${idx === bus ? `<span class="st__bus" aria-hidden="true">🚌</span>` : `<span class="st__dot" style="width:${dot}px;height:${dot}px"></span>`}
         </span>
-        <span class="st__name">${esc(s.name)}${idx === m ? '<span class="st__tag">вы здесь</span>' : ''}</span>
+        <span class="st__name">${esc(s.name)}</span>
         ${st.stimes && s.time ? `<span class="st__time">${esc(s.time)}</span>` : ''}
       </div>`;
     }).join('');

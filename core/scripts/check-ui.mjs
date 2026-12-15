@@ -183,6 +183,11 @@ chipBy('тёмная').click();
 await wait();
 ok(($('.widget-look__card').style.background || '').includes('22, 28, 38'), 'тема перекрашивает плашку',
   $('.widget-look__card').style.background);
+ok($$('.widget-look .chip').some((c) => c.textContent.trim() === 'крупный · 120%'), 'есть размер текста виджета');
+chipBy('крупный · 120%').click();
+await wait();
+ok((window.localStorage.getItem('busbus.widget.look') || '').includes('"font":120'), 'размер шрифта виджета запоминается');
+
 chipBy('синий').click();
 await wait();
 ok(($('.widget-look__time').style.color || '').includes('59, 130, 246'), 'акцент перекрашивает время',
@@ -257,6 +262,7 @@ ok(widgetConfig && !!widgetConfig.theme && !!widgetConfig.bg && !!widgetConfig.a
   'оформление уходит вместе с настройкой',
   widgetConfig ? `${widgetConfig.theme}/${widgetConfig.alpha}%/${widgetConfig.accent}` : '');
 ok(widgetConfig && widgetConfig.alpha === 50, 'в настройке та прозрачность, что выбрана', String(widgetConfig?.alpha));
+ok(widgetConfig && widgetConfig.font === 120, 'размер шрифта виджета уходит в APK', String(widgetConfig?.font));
 ok(widgetConfig && !!widgetConfig.ink && !!widgetConfig.muted && !!widgetConfig.line, 'в настройке вся палитра темы',
   widgetConfig ? `${widgetConfig.bg}/${widgetConfig.ink}/${widgetConfig.line}` : '');
 ok(pinned === 1, 'приложение просит добавить виджет на стол', String(pinned));
@@ -313,6 +319,29 @@ ok($$('.board-nav .icon-btn')[0].hasAttribute('disabled'), 'на первой о
 // text-align названия остановок вставали по центру (жалоба «текст пляшет»).
 const css = readFileSync(join(root, 'core/src/ui/theme.css'), 'utf8');
 ok(/\.row\s*\{[^}]*text-align:\s*left/s.test(css), 'строки прижаты влево, а не по центру');
+ok(/:active[^{]*\{[^}]*transform:\s*scale/s.test(css), 'у кнопок есть отклик на нажатие', 'нет :active с масштабом');
+ok(/--text-scale/.test(css), 'размер текста интерфейса масштабируется через переменную');
+
+// Размер текста приложения — отдельная от виджета настройка.
+$('.citybar__menu').click();
+await wait();
+const appFontChip = await waitFor(() => $$('.chip').find((c) => c.textContent.includes('крупный · 115%')));
+ok(!!appFontChip, 'в настройках есть размер текста приложения', appFontChip?.textContent);
+appFontChip.click();
+await wait();
+ok(app.store.get().appFont === 115, 'размер текста приложения запоминается', String(app.store.get().appFont));
+ok(window.document.documentElement.style.getPropertyValue('--text-scale') === '1.15',
+  'размер текста применяется сразу', window.document.documentElement.style.getPropertyValue('--text-scale'));
+
+// Нативная часть: шкала показывает ближайшие остановки, «вы здесь» больше не пишем,
+// машина отмечена значком автобуса, а размер фона ужат под лимит Binder.
+const widgetJava = readFileSync(join(root, 'apk/app/src/main/java/ru/busbus/app/BusbusWidgetProvider.java'), 'utf8');
+const widgetXml = readFileSync(join(root, 'apk/app/src/main/res/layout/widget_busbus.xml'), 'utf8');
+ok(!widgetJava.includes('вы здесь'), 'на шкале нет подписи «вы здесь»');
+ok(widgetJava.includes('🚌'), 'место машины показывается значком автобуса на шкале');
+ok(widgetJava.includes('MAX_CARD_PX'), 'фон виджета ограничен по размеру (лимит Binder)');
+ok(!/<Space/.test(widgetXml), 'в разметке виджета нет Space — его принимают не все лаунчеры');
+ok(/center_vertical/.test(widgetXml), 'содержимое виджета центрируется по высоте, а не растягивается');
 
 ok(errors.length === 0, 'ошибок в консоли нет', errors.join('; '));
 

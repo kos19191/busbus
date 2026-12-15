@@ -18,6 +18,7 @@ import android.os.Bundle;
 import android.text.SpannableString;
 import android.text.Spanned;
 import android.text.style.StyleSpan;
+import android.util.TypedValue;
 import android.graphics.Typeface;
 import android.view.View;
 import android.widget.RemoteViews;
@@ -86,6 +87,16 @@ public class BusbusWidgetProvider extends AppWidgetProvider {
      * ImageView — углы скругления от этого не страдают.
      */
     private static final int MAX_CARD_PX = 256;
+
+    /** Базовые размеры текста в sp: их умножает настройка «размер шрифта». */
+    private static final float FS_TITLE = 13f;
+    private static final float FS_TIME = 21f;
+    private static final float FS_CLOCK = 12f;
+    private static final float FS_POSITION = 11f;
+    private static final float FS_STOP = 10.5f;
+    private static final float FS_STOP_TIME = 10f;
+    private static final float FS_FOOT = 9.5f;
+    private static final float FS_BADGE = 12f;
 
     /** Когда виджет последний раз ходил за прогнозом: чтобы не частить. */
     private static long lastRefreshAt = 0L;
@@ -160,6 +171,7 @@ public class BusbusWidgetProvider extends AppWidgetProvider {
     private static void putLook(SharedPreferences.Editor e, JSONObject cfg) {
         if (cfg.has("theme")) e.putString("theme", cfg.optString("theme", "auto"));
         if (cfg.has("alpha")) e.putInt("alpha", clamp(cfg.optInt("alpha", 100), 20, 100));
+        if (cfg.has("font")) e.putInt("font", clamp(cfg.optInt("font", 100), 80, 120));
         putColor(e, "bgColor", cfg, "bg");
         putColor(e, "inkColor", cfg, "ink");
         putColor(e, "mutedColor", cfg, "muted");
@@ -186,6 +198,7 @@ public class BusbusWidgetProvider extends AppWidgetProvider {
             out.put("kind", sp.getString("kind", "bus"));
             out.put("theme", sp.getString("theme", "auto"));
             out.put("alpha", sp.getInt("alpha", 100));
+            out.put("font", sp.getInt("font", 100));
             out.put("bg", sp.getString("bgColor", ""));
             out.put("ink", sp.getString("inkColor", ""));
             out.put("muted", sp.getString("mutedColor", ""));
@@ -408,28 +421,25 @@ public class BusbusWidgetProvider extends AppWidgetProvider {
             out.where = sb.toString();
         }
 
-        // Шкала остановок: от той, к которой едет машина, до нашей.
-        int fromOrdinal = bestOrdinal >= 0 ? bestOrdinal : Math.max(0, targetOrdinal - (ROWS - 1));
+        // Шкала: три остановки впереди машины (первая — та, к которой она едет).
+        // «Вы здесь» текстом не пишем: своя остановка выделяется точкой, а место
+        // машины на шкале показывает значок автобуса.
+        int from = bestOrdinal >= 0 ? bestOrdinal : targetOrdinal;
         List<Row> window = new ArrayList<>();
         ordinal = 0;
-        for (int i = 0; i < rows.length(); i++) {
+        for (int i = 0; i < rows.length() && window.size() < ROWS; i++) {
             JSONObject row = rows.optJSONObject(i);
             if (row == null || !"stop".equals(row.optString("obj"))) continue;
-            if (ordinal >= fromOrdinal && ordinal <= targetOrdinal) {
+            if (ordinal >= from) {
                 String name = clean(row.optString("st_title", ""));
                 String time = clean(row.optString("st_arrive", ""));
-                String role = ordinal == targetOrdinal ? "mine" : (ordinal == fromOrdinal && bestOrdinal >= 0 ? "bus" : "");
+                String role = "";
+                if (ordinal == from && bestOrdinal >= 0) role = "bus";
+                else if (ordinal == targetOrdinal) role = "mine";
+                if (ordinal == from && ordinal == targetOrdinal) role = "mine";
                 window.add(new Row(name, time, role));
             }
-            if (ordinal > targetOrdinal) break;
             ordinal++;
-        }
-        if (window.size() > ROWS) {
-            // Слишком длинный участок: оставляем машину и три остановки перед вами.
-            List<Row> cut = new ArrayList<>();
-            cut.add(window.get(0));
-            for (int i = window.size() - (ROWS - 1); i < window.size(); i++) cut.add(window.get(i));
-            window = cut;
         }
         out.rows.addAll(window);
         return out;
@@ -541,6 +551,8 @@ public class BusbusWidgetProvider extends AppWidgetProvider {
         int accent = 0xFF0F9D6F;
         /** Прозрачность фона, проценты: 100 — плотная плашка, 40 — почти стекло. */
         int alpha = 100;
+        /** Размер шрифта виджета, проценты: 85 — мельче, 120 — крупнее. */
+        int font = 100;
 
         static Look read(SharedPreferences sp) {
             Look look = new Look();
@@ -550,6 +562,7 @@ public class BusbusWidgetProvider extends AppWidgetProvider {
             look.line = color(sp.getString("lineColor", ""), look.line);
             look.accent = color(sp.getString("accentColor", ""), look.accent);
             look.alpha = clamp(sp.getInt("alpha", 100), 20, 100);
+            look.font = clamp(sp.getInt("font", 100), 80, 120);
             return look;
         }
 
@@ -621,6 +634,10 @@ public class BusbusWidgetProvider extends AppWidgetProvider {
         canvas.drawLine(cx, cell / 2f, cx, h - cell / 2f, line);
 
         Paint dot = new Paint(Paint.ANTI_ALIAS_FLAG);
+        Paint busPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        busPaint.setTextSize(cell * 0.95f);
+        busPaint.setTypeface(Typeface.DEFAULT);
+        boolean busDrawn = false;
         for (int i = 0; i < ROWS; i++) {
             float cy = cell * i + cell / 2f;
             Row row = i < rows.size() ? rows.get(i) : null;
@@ -628,17 +645,29 @@ public class BusbusWidgetProvider extends AppWidgetProvider {
             int color = withAlpha(look.ink, 30);
             if (row != null) {
                 if ("bus".equals(row.role)) {
-                    color = look.accent;
-                    radius = cell * 0.23f;
-                } else if ("mine".equals(row.role)) {
-                    color = look.ink;
-                    radius = cell * 0.2f;
-                } else {
-                    color = withAlpha(look.ink, 55);
+                    // Где машина прямо сейчас: автобус стоит на шкале выше
+                    // остановки, к которой едет.
+                    String glyph = "🚌";
+                    canvas.drawText(glyph, cx - busPaint.measureText(glyph) / 2f, cy + cell * 0.32f, busPaint);
+                    busDrawn = true;
+                    continue;
                 }
+                if ("mine".equals(row.role)) {
+                    dot.setColor(look.accent);
+                    canvas.drawCircle(cx, cy, cell * 0.24f, dot);
+                    dot.setColor(withAlpha(look.accent, 35));
+                    canvas.drawCircle(cx, cy, cell * 0.36f, dot);
+                    continue;
+                }
+                color = withAlpha(look.ink, 55);
             }
             dot.setColor(color);
             canvas.drawCircle(cx, cy, radius, dot);
+        }
+        if (!busDrawn && !rows.isEmpty()) {
+            // Машины на линии нет — оставляем точку у первой остановки.
+            dot.setColor(withAlpha(look.accent, 70));
+            canvas.drawCircle(cx, cell / 2f, cell * 0.2f, dot);
         }
         return bitmap;
     }
@@ -691,6 +720,7 @@ public class BusbusWidgetProvider extends AppWidgetProvider {
                                Arrival arrival, String dir) {
         SharedPreferences sp = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         Look look = Look.read(sp);
+        final float fontScale = look.font / 100f;
 
         String title = sp.getString("title", "");
         String badge = sp.getString("routeNumber", "");
@@ -730,13 +760,24 @@ public class BusbusWidgetProvider extends AppWidgetProvider {
         for (int i = 0; i < ROWS; i++) {
             Row row = i < arrival.rows.size() ? arrival.rows.get(i) : null;
             String name = row == null ? "" : row.name;
-            boolean highlight = row != null && ("bus".equals(row.role) || "mine".equals(row.role));
-            if ("mine".equals(row == null ? "" : row.role)) name = name + " — вы здесь";
-            views.setTextViewText(nameIds[i], highlight ? bold(name) : name);
-            views.setTextColor(nameIds[i], highlight ? look.ink : look.muted);
+            // «Вы здесь» текстом не пишем — своя остановка выделена точкой и
+            // жирным начертанием, а машину на шкале показывает автобус.
+            boolean ours = row != null && "mine".equals(row.role);
+            views.setTextViewText(nameIds[i], ours ? bold(name) : name);
+            views.setTextColor(nameIds[i], row == null ? look.muted : (ours ? look.ink : look.muted));
             views.setTextViewText(timeIds[i], row == null || row.time.isEmpty() ? "" : row.time);
             views.setTextColor(timeIds[i], look.muted);
+            size(views, nameIds[i], FS_STOP, fontScale);
+            size(views, timeIds[i], FS_STOP_TIME, fontScale);
         }
+
+        size(views, R.id.widget_title, FS_TITLE, fontScale);
+        size(views, R.id.widget_time, FS_TIME, fontScale);
+        size(views, R.id.widget_clock, FS_CLOCK, fontScale);
+        size(views, R.id.widget_position, FS_POSITION, fontScale);
+        size(views, R.id.widget_badge, FS_BADGE, fontScale);
+        size(views, R.id.widget_weather, FS_FOOT, fontScale);
+        size(views, R.id.widget_dir, FS_FOOT, fontScale);
 
         // Погода и направление
         views.setTextViewText(R.id.widget_weather, arrival.weather == null ? "" : arrival.weather);
@@ -760,6 +801,16 @@ public class BusbusWidgetProvider extends AppWidgetProvider {
         views.setOnClickPendingIntent(R.id.widget_refresh, refreshPi);
 
         manager.updateAppWidget(id, views);
+    }
+
+    /**
+     * Размер текста с учётом настройки: базовый sp × процент / 100.
+     *
+     * Размеры задаются из кода, а не из XML, чтобы ползунок «размер шрифта»
+     * работал и для виджета — иначе крупный текст в маленькой плашке обрезался.
+     */
+    private static void size(RemoteViews views, int id, float baseSp, float scale) {
+        views.setTextViewTextSize(id, TypedValue.COMPLEX_UNIT_SP, baseSp * scale);
     }
 
     /** Жирный текст: RemoteViews пропускает StyleSpan, типографику из XML — нет. */

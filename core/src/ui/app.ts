@@ -4,7 +4,7 @@ import { setProxy } from '../transport/http';
 import type { DataMode, Route, RouteStop, Stop, StopBoard, TransportKind, Vehicle } from '../transport/types';
 import { CITY, KIND_COLOR, KIND_LABEL } from '../transport/types';
 import { krkCatalogEntry, krkQueryOf, krkRoutesAtStop, krkStaticStops, krkStopSides } from '../transport/krsk';
-import { Store, NEAR_RADII, defaultRefreshSec, normalizeRefreshSec, normalizeTileScale, TILE_SCALE_MIN, TILE_SCALE_MAX, type SelectionState } from './store';
+import { Store, APP_FONTS, NEAR_RADII, defaultRefreshSec, normalizeRefreshSec, normalizeTileScale, TILE_SCALE_MIN, TILE_SCALE_MAX, type SelectionState } from './store';
 import { fetchLatestRelease, isNewer, type ReleaseInfo } from '../update';
 import { formatDistance, hasGeoData, nearestStops, walkMinutes, type NearStop } from '../geo';
 import { groupPlans, planRoute, planStops, planSummary, type PlanOption } from '../plan';
@@ -59,6 +59,8 @@ interface WidgetLook {
   alpha: number;
   /** Свой акцент поверх темы, '' — акцент из темы. */
   accent: string;
+  /** Размер текста виджета, проценты: 85 — мелкий, 100 — обычный, 120 — крупный. */
+  font: number;
 }
 
 /** Палитры совпадают с темами приложения (core/src/ui/theme.css). */
@@ -111,8 +113,15 @@ const WIDGET_ALPHAS = [100, 90, 80, 70, 60, 50, 40];
 
 const WIDGET_LOOK_KEY = 'busbus.widget.look';
 
+/** Размеры шрифта виджета — отдельно от размера текста приложения. */
+const WIDGET_FONTS: { value: number; label: string }[] = [
+  { value: 85, label: 'мелкий' },
+  { value: 100, label: 'обычный' },
+  { value: 120, label: 'крупный' },
+];
+
 function defaultWidgetLook(): WidgetLook {
-  return { theme: 'auto', alpha: 100, accent: '' };
+  return { theme: 'auto', alpha: 100, accent: '', font: 100 };
 }
 
 function loadWidgetLook(): WidgetLook {
@@ -124,6 +133,7 @@ function loadWidgetLook(): WidgetLook {
     if (parsed.theme && WIDGET_THEMES.some((t) => t.id === parsed.theme)) look.theme = parsed.theme;
     if (typeof parsed.alpha === 'number' && WIDGET_ALPHAS.includes(parsed.alpha)) look.alpha = parsed.alpha;
     if (typeof parsed.accent === 'string' && WIDGET_ACCENTS.some((a) => a.color === parsed.accent)) look.accent = parsed.accent;
+    if (typeof parsed.font === 'number' && WIDGET_FONTS.some((f) => f.value === parsed.font)) look.font = parsed.font;
     return look;
   } catch {
     return defaultWidgetLook();
@@ -1584,6 +1594,9 @@ export class BusApp {
       for (const [chip, value] of accentChips.map((c, i) => [c, WIDGET_ACCENTS[i].color] as const)) {
         chip.classList.toggle('chip--active', this.widgetLook.accent === value);
       }
+      for (const [chip, value] of fontChips.map((c, i) => [c, WIDGET_FONTS[i].value] as const)) {
+        chip.classList.toggle('chip--active', this.widgetLook.font === value);
+      }
     };
 
     const themeRow = h('div', { class: 'chip-row chip-row--wrap', style: { marginTop: '10px' } });
@@ -1638,6 +1651,28 @@ export class BusApp {
       accentRow.append(chip);
     }
     lookCard.append(h('div', { class: 'card__hint', style: { marginTop: '10px' } }, 'Акцент: время и точка машины'), accentRow);
+
+    // Размер текста виджета — отдельная настройка, не связанная с приложением.
+    const fontRow = h('div', { class: 'chip-row chip-row--wrap', style: { marginTop: '8px' } });
+    const fontChips: HTMLButtonElement[] = [];
+    for (const f of WIDGET_FONTS) {
+      const chip = h(
+        'button',
+        {
+          class: 'chip',
+          type: 'button',
+          onClick: () => {
+            this.widgetLook = { ...this.widgetLook, font: f.value };
+            paintLook();
+            this.applyWidgetLook();
+          },
+        },
+        `${f.label} · ${f.value}%`,
+      ) as HTMLButtonElement;
+      fontChips.push(chip);
+      fontRow.append(chip);
+    }
+    lookCard.append(h('div', { class: 'card__hint', style: { marginTop: '10px' } }, 'Размер текста виджета'), fontRow);
     paintLook();
     body.append(lookCard);
 
@@ -1746,6 +1781,7 @@ export class BusApp {
       muted: base.muted,
       line: base.line,
       accent: this.widgetLook.accent || base.accent,
+      font: this.widgetLook.font,
     };
   }
 
@@ -2605,6 +2641,41 @@ export class BusApp {
       ),
     );
 
+    // Размер текста приложения: отдельная настройка, виджет настраивается в своём
+    // разделе оформления — так просил пользователь.
+    const fontNames: Record<number, string> = { 90: 'мелкий', 100: 'обычный', 115: 'крупный', 130: 'очень крупный' };
+    body.append(
+      h(
+        'div',
+        { class: 'card' },
+        h('div', { class: 'row__title' }, 'Размер текста приложения'),
+        h(
+          'div',
+          { class: 'card__hint', style: { marginTop: '4px' } },
+          'Меняет шрифт интерфейса, не трогая плитки и виджет. Виджет настраивается отдельно — в «Оформлении» виджета.',
+        ),
+        h(
+          'div',
+          { class: 'chip-row chip-row--wrap', style: { marginTop: '10px' } },
+          ...APP_FONTS.map((value) =>
+            h(
+              'button',
+              {
+                class: `chip${s.appFont === value ? ' chip--active' : ''}`,
+                type: 'button',
+                onClick: () => {
+                  this.store.set({ appFont: value });
+                  this.applyFontScale(value);
+                  this.renderSheet();
+                },
+              },
+              `${fontNames[value] ?? String(value)} · ${value}%`,
+            ),
+          ),
+        ),
+      ),
+    );
+
     // Размер плиток: ползунок меняет масштаб сразу, без перезагрузки —
     // образцы ниже перерисовываются тем же CSS-переменным.
     const pct = Math.round(s.tileScale * 100);
@@ -2889,6 +2960,16 @@ export class BusApp {
     // Ползунок размера плиток живёт в CSS-переменной: так масштаб меняется
     // мгновенно, без перерисовки списка
     this.applyTileScale(this.store.get().tileScale);
+    this.applyFontScale(this.store.get().appFont);
+  }
+
+  /**
+   * Размер текста интерфейса (90…130 %) — отдельно от размера плиток и от
+   * виджета. Живёт в CSS-переменной, поэтому применяется сразу, без перерисовки.
+   */
+  private applyFontScale(percent: number): void {
+    const scale = Math.max(0.9, Math.min(1.3, percent / 100));
+    document.documentElement.style.setProperty('--text-scale', String(scale));
   }
 
   /** Применить масштаб плиток (0.8…1.4) ко всему интерфейсу. */

@@ -1800,3 +1800,144 @@ a {
   opacity: 0.32;
   pointer-events: none;
 }
+
+/* ---------- Размер текста интерфейса и отклик кнопок ---------- */
+
+/*
+  Масштаб текста приложения: отдельная настройка (90…130 %). Меняем только
+  размеры шрифтов у читаемых элементов — иконки, отступы и плитки остаются
+  прежними, поэтому вёрстка не разъезжается.
+*/
+:root {
+  --text-scale: 1;
+}
+
+.sheet__title {
+  font-size: calc(18px * var(--text-scale));
+  overflow-wrap: anywhere;
+}
+
+.sheet__sub,
+.card__hint,
+.section-title,
+.settings-note,
+.row__sub {
+  font-size: calc(12.5px * var(--text-scale));
+}
+
+.searchbar__input {
+  font-size: calc(15px * var(--text-scale));
+  min-width: 0;
+}
+
+.btn {
+  font-size: calc(15px * var(--text-scale));
+}
+
+.btn--sm,
+.chip,
+.row__value {
+  font-size: calc(13px * var(--text-scale));
+}
+
+.tabbar__btn {
+  font-size: calc(11.5px * var(--text-scale));
+}
+
+.row__title {
+  font-size: calc(15px * var(--text-scale));
+  overflow-wrap: anywhere;
+}
+
+.citybar__name {
+  font-size: calc(15px * var(--text-scale));
+  overflow-wrap: anywhere;
+}
+
+.citybar__weather,
+.empty-state__hint,
+.plan-card__hint {
+  font-size: calc(12.5px * var(--text-scale));
+}
+
+.card--summary__value {
+  font-size: calc(15px * var(--text-scale));
+}
+
+.card--summary__label,
+.field__label {
+  font-size: calc(11px * var(--text-scale));
+}
+
+.route-tile__num {
+  font-size: calc(21px * var(--tile-scale, 1) * var(--text-scale));
+}
+
+.route-tile__kind {
+  font-size: calc(11px * var(--tile-scale, 1) * var(--text-scale));
+}
+
+.route-tile__meta {
+  font-size: calc(11.5px * var(--tile-scale, 1) * var(--text-scale));
+}
+
+/* Длинные названия переносятся, а не вылезают за экран. */
+.row__title,
+.row__sub,
+.card__hint,
+.sheet__sub,
+.citybar__name,
+.card--summary__value {
+  overflow-wrap: anywhere;
+}
+
+/*
+  Отклик на нажатие: раньше кнопки не реагировали на палец вовсе, и казалось,
+  что нажатие не сработало. Теперь короткое затемнение и лёгкое сжатие —
+  и мгновенный сброс, чтобы не «залипало» на долгом тапе.
+*/
+button,
+.chip,
+.tabbar__btn,
+.row,
+.card--action,
+.theme-card,
+.route-tile,
+.plan-card,
+.switch,
+.icon-btn,
+.scale-row button {
+  -webkit-tap-highlight-color: rgba(255, 255, 255, 0.1);
+  touch-action: manipulation;
+  transition: transform 0.06s ease, filter 0.12s ease, background-color 0.12s ease, border-color 0.12s ease;
+}
+
+button:active,
+.chip:active,
+.tabbar__btn:active,
+.row:active,
+.card--action:active,
+.theme-card:active,
+.route-tile:active,
+.plan-card:active,
+.icon-btn:active {
+  transform: scale(0.972);
+  filter: brightness(1.14);
+}
+
+/* Отключённая кнопка не должна «прыгать» при нажатии. */
+.btn--disabled:active,
+button[disabled]:active,
+button[disabled] {
+  transform: none;
+  filter: none;
+  opacity: 0.6;
+}
+
+/* Клавиатурный фокус видно: на телефоне с внешней клавиатурой это важно. */
+button:focus-visible,
+.chip:focus-visible,
+.row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
