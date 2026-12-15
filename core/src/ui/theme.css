@@ -1631,3 +1631,59 @@ a {
   font-size: 12.5px;
   font-weight: 700;
 }
+
+/* ---------- Настройка виджета: карусель маршрутов и окно остановок ---------- */
+
+/* Маршруты листаются в бок страницами по 12 плиток: так видны все маршруты
+   города, а не только первые двенадцать, и экран не превращается в простыню. */
+.route-scroll {
+  display: flex;
+  gap: 10px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scroll-snap-type: x mandatory;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  padding-bottom: 2px;
+}
+
+.route-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+.route-page {
+  flex: 0 0 100%;
+  min-width: 100%;
+  scroll-snap-align: start;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  align-content: start;
+}
+
+.route-scroll__count {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Остановки — в отдельном окне со своей прокруткой: список не тянет за собой
+   весь экран настроек, а прокрутка не «проваливается» на страницу. */
+.stop-list {
+  margin-top: 6px;
+  max-height: 268px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: thin;
+  padding-right: 2px;
+  border-radius: 12px;
+}
+
+.stop-list::-webkit-scrollbar {
+  width: 6px;
+}
+
+.stop-list::-webkit-scrollbar-thumb {
+  background: var(--line-strong);
+  border-radius: 3px;
+}

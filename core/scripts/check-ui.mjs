@@ -161,7 +161,14 @@ ok(!!saveBtnEarly, 'кнопка добавления видна сразу и �
 
 const tiles = await waitFor(() => ($$('.route-tile').length ? $$('.route-tile') : null));
 ok(!!tiles && tiles.length > 0, 'маршруты показаны плитками', String(tiles?.length));
-ok(tiles.length <= 12, 'без запроса плитки не занимают весь экран', String(tiles.length));
+// Маршрутов в городе много: они листаются в бок страницами, а не обрезаются.
+ok($$('.route-scroll').length === 1, 'маршруты лежать в карусели, которую можно листать в бок');
+const pages = $$('.route-page');
+ok(pages.length >= 2, 'маршруты разбиты на страницы', String(pages.length));
+ok(tiles.length > 12, 'в карусели все маршруты, а не первые двенадцать', String(tiles.length));
+ok(pages.every((pg) => pg.querySelectorAll('.route-tile').length <= 12), 'на странице не больше 12 плиток',
+  pages.map((pg) => pg.querySelectorAll('.route-tile').length).join('/'));
+ok(text().includes('листайте в бок'), 'подсказка объясняет, что список листается', text().match(/\d+ маршрут[а-я]* — листайте в бок[^.]*/)?.[0]);
 tiles[0].click();
 await wait();
 ok($$('.route-tile').length === 0, 'после выбора маршрута список маршрутов свернулся');
@@ -174,6 +181,15 @@ await wait();
 ok(text().includes('3. Остановка'), 'после направления — выбор остановки');
 const stopRows = await waitFor(() => ($$('.row--stop').length ? $$('.row--stop') : null));
 ok(!!stopRows, 'остановки маршрута показаны списком', String(stopRows?.length));
+// Остановки — в своём окне: прокручивается список, а не весь экран настроек.
+ok(!!$('.stop-list'), 'остановки лежат в отдельном окне со своей прокруткой');
+const insideList = $$('.stop-list .row--stop');
+ok(insideList.length === stopRows.length, 'в окне остановок все остановки маршрута, без обрезки',
+  `${insideList.length}/${stopRows.length}`);
+const lastSub = stopRows[stopRows.length - 1].querySelector('.row__sub')?.textContent ?? '';
+const total = Number((lastSub.match(/из (\d+)/) ?? [])[1] ?? 0);
+ok(total > 0 && stopRows.length === total, 'до последней остановки можно долистать', lastSub);
+ok(!!stopRows[3], 'в окне есть из чего выбрать остановку');
 stopRows[3].click();
 await wait();
 ok($$('.row--stop').length === 0, 'после выбора остановки список остановок свернулся');

@@ -1247,33 +1247,46 @@ export class BusApp {
       const routeList = this.routes.filter(
         (r) => (this.widgetKind === 'all' || r.kind === this.widgetKind) && (!q || r.number.toLowerCase().includes(q)),
       );
-      // Без запроса показываем только короткий список: пока идёт выбор, сетка
-      // нужна, но 69 плиток — это простыня на несколько экранов.
-      const shown = q ? routeList : routeList.slice(0, 12);
-      routeCard.append(
-        h(
+      // Маршрутов может быть 69: держим их страницами по 12 плиток и листаем
+      // в бок свайпом. Так все маршруты доступны без поиска, а экран не
+      // растягивается на несколько простыней.
+      const perPage = 12;
+      const pages: Route[][] = [];
+      for (let i = 0; i < routeList.length; i += perPage) pages.push(routeList.slice(i, i + perPage));
+      if (!pages.length) {
+        routeCard.append(h('div', { class: 'card__hint', style: { marginTop: '10px' } }, 'Ничего не нашлось — попробуйте другой номер.'));
+      } else {
+        const counter = h('div', { class: 'card__hint route-scroll__count', style: { marginTop: '8px' } });
+        const setCount = (page = 0) => {
+          const total = `${routeList.length} ${plural(routeList.length, 'маршрут', 'маршрута', 'маршрутов')}`;
+          counter.textContent = pages.length > 1
+            ? `${total} — листайте в бок, страница ${Math.min(page + 1, pages.length)} из ${pages.length}`
+            : total;
+        };
+        const scroll = h(
           'div',
-          { style: { marginTop: '10px' } },
-          shown.length
-            ? h(
-                'div',
-                { class: 'route-grid' },
-                ...shown.map((r) =>
-                  routeTile(r, r.id === cfg.routeId, () => {
-                    this.widgetCfg = { ...this.widgetCfg, routeId: r.id, stop: '', regnum: null };
-                    this.widgetEdit = 'direction';
-                    this.widgetQuery = '';
-                    this.renderSheet();
-                  }),
-                ),
-              )
-            : h('div', { class: 'card__hint' }, 'Ничего не нашлось — попробуйте другой номер.'),
-        ),
-      );
-      if (!q && routeList.length > shown.length) {
-        routeCard.append(
-          h('div', { class: 'card__hint', style: { marginTop: '8px' } }, `Показаны первые ${shown.length} из ${routeList.length} — введите номер, чтобы найти нужный.`),
+          { class: 'route-scroll', style: { marginTop: '10px' } },
+          ...pages.map((page, pi) =>
+            h(
+              'div',
+              { class: 'route-page', 'data-page': String(pi + 1) },
+              ...page.map((r) =>
+                routeTile(r, r.id === cfg.routeId, () => {
+                  this.widgetCfg = { ...this.widgetCfg, routeId: r.id, stop: '', regnum: null };
+                  this.widgetEdit = 'direction';
+                  this.widgetQuery = '';
+                  this.renderSheet();
+                }),
+              ),
+            ),
+          ),
         );
+        scroll.addEventListener('scroll', () => {
+          const page = Math.round(scroll.scrollLeft / Math.max(1, scroll.clientWidth));
+          setCount(Number.isFinite(page) ? Math.max(0, page) : 0);
+        });
+        setCount(0);
+        routeCard.append(scroll, counter);
       }
       body.append(routeCard);
     }
@@ -1325,7 +1338,7 @@ export class BusApp {
           h(
             'div',
             { class: 'card__hint', style: { marginTop: '4px' } },
-            `Маршрут ${route.number} в сторону «${terminus}» — введите название, чтобы отфильтровать.`,
+            `Маршрут ${route.number} в сторону «${terminus}» — листайте список или ищите по названию.`,
           ),
         );
         stopCard.append(
@@ -1353,11 +1366,13 @@ export class BusApp {
         const matches = dirStops
           .map((st, i) => ({ st, i }))
           .filter(({ st }) => !sq || st.name.toLowerCase().includes(sq));
-        const list = h('div', { style: { marginTop: '6px' } });
+        // В отдельном окне со своей прокруткой: листать можно, не листая всю
+        // страницу настроек, и видно все остановки, а не только первые 12.
+        const list = h('div', { class: 'stop-list' });
         if (!matches.length) {
           list.append(h('div', { class: 'card__hint' }, 'Такой остановки на этом маршруте нет.'));
         }
-        for (const { st, i } of matches.slice(0, sq ? 60 : 12)) {
+        for (const { st, i } of matches) {
           const active = cfg.stop === st.name;
           list.append(
             h(
@@ -1383,9 +1398,13 @@ export class BusApp {
           );
         }
         stopCard.append(list);
-        if (!sq && matches.length > 12) {
+        if (matches.length > 4) {
           stopCard.append(
-            h('div', { class: 'card__hint', style: { marginTop: '8px' } }, `Показаны первые 12 из ${matches.length} — введите название остановки.`),
+            h(
+              'div',
+              { class: 'card__hint', style: { marginTop: '8px' } },
+              `${matches.length} ${plural(matches.length, 'остановка', 'остановки', 'остановок')} — окно выше прокручивается.`,
+            ),
           );
         }
         body.append(stopCard);
