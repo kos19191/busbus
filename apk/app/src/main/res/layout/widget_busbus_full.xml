@@ -24,7 +24,7 @@
         android:layout_height="match_parent"
         android:gravity="center_vertical"
         android:orientation="vertical"
-        android:padding="12dp">
+        android:padding="8dp">
 
         <LinearLayout
             android:layout_width="match_parent"
@@ -82,7 +82,7 @@
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="2dp"
+            android:layout_marginTop="1dp"
             android:baselineAligned="false"
             android:gravity="center_vertical"
             android:orientation="horizontal">
@@ -124,14 +124,14 @@
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
+            android:layout_marginTop="2dp"
             android:baselineAligned="false"
             android:orientation="horizontal">
 
             <ImageView
                 android:id="@+id/widget_rail"
-                android:layout_width="11dp"
-                android:layout_height="64dp"
+                android:layout_width="17dp"
+                android:layout_height="144dp"
                 android:contentDescription="@null"
                 android:scaleType="fitXY" />
 
@@ -166,13 +166,33 @@
                     <TextView android:id="@+id/widget_stop5_name" style="@style/WidgetStopName" />
                     <TextView android:id="@+id/widget_stop5_time" style="@style/WidgetStopTime" />
                 </LinearLayout>
+
+                <LinearLayout style="@style/WidgetStopRow">
+                    <TextView android:id="@+id/widget_stop6_name" style="@style/WidgetStopName" />
+                    <TextView android:id="@+id/widget_stop6_time" style="@style/WidgetStopTime" />
+                </LinearLayout>
+
+                <LinearLayout style="@style/WidgetStopRow">
+                    <TextView android:id="@+id/widget_stop7_name" style="@style/WidgetStopName" />
+                    <TextView android:id="@+id/widget_stop7_time" style="@style/WidgetStopTime" />
+                </LinearLayout>
+
+                <LinearLayout style="@style/WidgetStopRow">
+                    <TextView android:id="@+id/widget_stop8_name" style="@style/WidgetStopName" />
+                    <TextView android:id="@+id/widget_stop8_time" style="@style/WidgetStopTime" />
+                </LinearLayout>
+
+                <LinearLayout style="@style/WidgetStopRow">
+                    <TextView android:id="@+id/widget_stop9_name" style="@style/WidgetStopName" />
+                    <TextView android:id="@+id/widget_stop9_time" style="@style/WidgetStopTime" />
+                </LinearLayout>
             </LinearLayout>
         </LinearLayout>
 
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
+            android:layout_marginTop="2dp"
             android:baselineAligned="false"
             android:gravity="center_vertical"
             android:orientation="horizontal">

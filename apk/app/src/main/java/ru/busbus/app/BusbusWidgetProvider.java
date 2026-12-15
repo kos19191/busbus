@@ -82,11 +82,18 @@ public class BusbusWidgetProvider extends AppWidgetProvider {
     /**
      * Сколько ячеек в шкале остановок.
      *
-     * Пять: выбранная остановка всегда стоит в середине, сверху — куда едет
-     * ближайшая машина, снизу — где уже ушедшая. Плашки показывают окно вокруг
-     * середины: обычная три строки, подробная все пять.
+     * Девять: выбранная остановка всегда стоит в середине, выше — куда едет
+     * ближайшая машина и остановки до неё, ниже — где уже ушедшая и что после
+     * неё. Плашки показывают окно вокруг середины: обычная пять строк,
+     * подробная — все девять. Нечётное число нужно, чтобы середина была целой.
      */
-    private static final int RAIL_SLOTS = 5;
+    private static final int RAIL_SLOTS = 9;
+
+    /** Высота строки шкалы в dp — совпадает с WidgetStopRow в widget_styles.xml. */
+    private static final float ROW_DP = 16f;
+
+    /** Ширина шкалы в dp: в неё должен влезать значок автобуса целиком. */
+    private static final float RAIL_DP = 17f;
 
     /**
      * Предел стороны растрового фона в пикселях.
@@ -466,7 +473,7 @@ public class BusbusWidgetProvider extends AppWidgetProvider {
     private static int rowsOf(int variant) {
         if (variant == VARIANT_COMPACT) return 0;
         if (variant == VARIANT_FULL) return RAIL_SLOTS;
-        return 3;
+        return 5;
     }
 
     /** Всё, что показывает виджет: время, позиция машины и шкала остановок. */
@@ -650,23 +657,21 @@ public class BusbusWidgetProvider extends AppWidgetProvider {
         List<Row> rail = new ArrayList<>();
         for (int i = 0; i < RAIL_SLOTS; i++) rail.add(null);
         rail.set(center, railRow(names, times, targetOrdinal, busHere ? "bus+mine" : "mine"));
-        if (inRow >= 0 && !busHere) {
-            // Машина ещё не доехала до нас: сверху остановка, к которой она едет.
-            rail.set(center - 1, railRow(names, times, inNext, "bus"));
-        } else {
-            // Машина на перегоне к нам: сверху та остановка, с которой она ушла.
-            rail.set(center - 1, railRow(names, times, targetOrdinal - 1, ""));
+
+        // Вверх по маршруту: первой идёт остановка, к которой подъезжает
+        // ближайшая машина (или предыдущая, если она уже на перегоне к нам),
+        // дальше — просто остановки подряд.
+        int up = inRow >= 0 && !busHere ? inNext : targetOrdinal - 1;
+        for (int i = center - 1; i >= 0; i--, up--) {
+            String role = i == center - 1 && inRow >= 0 && !busHere ? "bus" : "";
+            rail.set(i, railRow(names, times, up, role));
         }
-        if (outRow >= 0) {
-            rail.set(center + 1, railRow(names, times, outNext, "passed"));
-        } else {
-            rail.set(center + 1, railRow(names, times, targetOrdinal + 1, ""));
+        // Вниз: первой — остановка, к которой ушла машина, прошедшая нашу.
+        int down = outRow >= 0 ? outNext : targetOrdinal + 1;
+        for (int i = center + 1; i < RAIL_SLOTS; i++, down++) {
+            String role = i == center + 1 && outRow >= 0 ? "passed" : "";
+            rail.set(i, railRow(names, times, down, role));
         }
-        // Края шкалы (подробный размер): ещё по остановке с каждой стороны.
-        int aboveEdge = inRow >= 0 && !busHere ? inNext - 1 : targetOrdinal - 2;
-        rail.set(center - 2, railRow(names, times, aboveEdge, ""));
-        int belowEdge = outRow >= 0 ? outNext + 1 : targetOrdinal + 2;
-        rail.set(center + 2, railRow(names, times, belowEdge, ""));
 
         out.rows.addAll(rail);
         return out;
@@ -838,11 +843,17 @@ public class BusbusWidgetProvider extends AppWidgetProvider {
         return bitmap;
     }
 
-    /** Шкала остановок: вертикальная линия и точки, у машины — акцентная. */
+    /**
+     * Шкала остановок: вертикальная линия, точки остановок и автобусы.
+     *
+     * Рисуется растром, потому что RemoteViews не умеет ни градиенты, ни
+     * составные фигуры на лету. Ширина взята с запасом под значок автобуса —
+     * иначе эмодзи обрезается краем картинки.
+     */
     private static Bitmap railBitmap(Context ctx, List<Row> rows, Look look, int visibleRows) {
         float density = ctx.getResources().getDisplayMetrics().density;
-        int cell = Math.round(16f * density);
-        int w = Math.max(1, Math.round(11f * density));
+        int cell = Math.round(ROW_DP * density);
+        int w = Math.max(1, Math.round(RAIL_DP * density));
         int visible = Math.max(1, Math.min(RAIL_SLOTS, visibleRows));
         int h = cell * visible;
         Bitmap bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
@@ -850,20 +861,21 @@ public class BusbusWidgetProvider extends AppWidgetProvider {
         float cx = w / 2f;
 
         Paint line = new Paint(Paint.ANTI_ALIAS_FLAG);
-        line.setColor(withAlpha(look.ink, 18));
-        line.setStrokeWidth(Math.max(1f, density));
+        line.setColor(withAlpha(look.ink, 40));
+        line.setStrokeWidth(Math.max(1f, density * 1.2f));
         canvas.drawLine(cx, cell / 2f, cx, h - cell / 2f, line);
 
         Paint dot = new Paint(Paint.ANTI_ALIAS_FLAG);
         Paint busPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        busPaint.setTextSize(cell * 0.95f);
+        float glyphSize = cell * 0.8f;
+        busPaint.setTextSize(glyphSize);
         busPaint.setTypeface(Typeface.DEFAULT);
         boolean busDrawn = false;
         for (int i = 0; i < visible; i++) {
             float cy = cell * i + cell / 2f;
             Row row = i < rows.size() ? rows.get(i) : null;
-            float radius = cell * 0.16f;
-            int color = withAlpha(look.ink, 30);
+            float radius = cell * 0.17f;
+            int color = withAlpha(look.ink, 34);
             if (row != null) {
                 if (row.role.contains("mine")) {
                     dot.setColor(withAlpha(look.accent, 35));
@@ -876,21 +888,23 @@ public class BusbusWidgetProvider extends AppWidgetProvider {
                     // приглушённый — она уехала, а не подъезжает.
                     String glyph = "🚌";
                     busPaint.setAlpha(110);
-                    canvas.drawText(glyph, cx - busPaint.measureText(glyph) / 2f, cy + cell * 0.32f, busPaint);
+                    canvas.drawText(glyph, cx - busPaint.measureText(glyph) / 2f,
+                            cy + glyphSize * 0.35f, busPaint);
                     busPaint.setAlpha(255);
                     busDrawn = true;
                     continue;
                 }
                 if (row.role.contains("bus")) {
-                    // Где машина прямо сейчас: автобус стоит на шкале выше
-                    // остановки, к которой едет.
+                    // Где машина прямо сейчас: автобус стоит на шкале у той
+                    // остановки, к которой он подъезжает.
                     String glyph = "🚌";
-                    canvas.drawText(glyph, cx - busPaint.measureText(glyph) / 2f, cy + cell * 0.32f, busPaint);
+                    canvas.drawText(glyph, cx - busPaint.measureText(glyph) / 2f,
+                            cy + glyphSize * 0.35f, busPaint);
                     busDrawn = true;
                     continue;
                 }
                 if (row.role.contains("mine")) continue;
-                color = withAlpha(look.ink, 55);
+                color = withAlpha(look.ink, 70);
             }
             dot.setColor(color);
             canvas.drawCircle(cx, cy, radius, dot);
@@ -906,7 +920,8 @@ public class BusbusWidgetProvider extends AppWidgetProvider {
     /** Id имён остановок для плашки с указанным числом строк. */
     private static int[] nameIds(int rows) {
         int[] all = {R.id.widget_stop1_name, R.id.widget_stop2_name, R.id.widget_stop3_name,
-                R.id.widget_stop4_name, R.id.widget_stop5_name};
+                R.id.widget_stop4_name, R.id.widget_stop5_name, R.id.widget_stop6_name,
+                R.id.widget_stop7_name, R.id.widget_stop8_name, R.id.widget_stop9_name};
         int n = Math.max(0, Math.min(rows, all.length));
         int[] out = new int[n];
         System.arraycopy(all, 0, out, 0, n);
@@ -916,7 +931,8 @@ public class BusbusWidgetProvider extends AppWidgetProvider {
     /** Id времени остановок для плашки с указанным числом строк. */
     private static int[] timeIds(int rows) {
         int[] all = {R.id.widget_stop1_time, R.id.widget_stop2_time, R.id.widget_stop3_time,
-                R.id.widget_stop4_time, R.id.widget_stop5_time};
+                R.id.widget_stop4_time, R.id.widget_stop5_time, R.id.widget_stop6_time,
+                R.id.widget_stop7_time, R.id.widget_stop8_time, R.id.widget_stop9_time};
         int n = Math.max(0, Math.min(rows, all.length));
         int[] out = new int[n];
         System.arraycopy(all, 0, out, 0, n);

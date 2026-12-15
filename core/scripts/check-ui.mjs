@@ -378,12 +378,25 @@ ok((manifest.match(/android.appwidget.action.APPWIDGET_UPDATE/g) ?? []).length =
 ok(/rail\.set\(center,/.test(widgetJava), 'выбранная остановка стоит в середине шкалы');
 ok(widgetJava.includes('"bus+mine"') && widgetJava.includes('"passed"'),
   'на шкале видно и подъезжающую машину, и ту, что уже прошла остановку');
-ok(widgetJava.includes('RAIL_SLOTS'), 'шкала строится из пяти ячеек вокруг середины');
+ok(/RAIL_SLOTS = 9/.test(widgetJava), 'шкала строится из девяти ячеек вокруг середины');
 const layoutDir = join(root, 'apk/app/src/main/res/layout');
 const rowsIn = (f) => (readFileSync(join(layoutDir, f), 'utf8').match(/WidgetStopRow/g) ?? []).length;
-ok(rowsIn('widget_busbus.xml') === 3 && rowsIn('widget_busbus_full.xml') === 5,
-  'в обычной плашке три строки шкалы, в подробной — пять',
+ok(rowsIn('widget_busbus.xml') === 5 && rowsIn('widget_busbus_full.xml') === 9,
+  'в обычной плашке пять строк шкалы, в подробной — девять',
   `${rowsIn('widget_busbus.xml')}/${rowsIn('widget_busbus_full.xml')}`);
+const rowDp = Number((readFileSync(join(root, 'apk/app/src/main/res/values/widget_styles.xml'), 'utf8')
+  .match(/WidgetStopRow[\s\S]*?layout_height">(\d+)dp/) ?? [])[1] ?? 0);
+const railDp = Number((widgetJava.match(/ROW_DP = (\d+)f/) ?? [])[1] ?? 0);
+ok(rowDp > 0 && rowDp === railDp, 'высота строки в разметке совпадает со шкалой-растром', `${rowDp}/${railDp}`);
+const railWidth = Number((widgetJava.match(/RAIL_DP = (\d+)f/) ?? [])[1] ?? 0);
+ok(railWidth >= 16, 'шкала шире значка автобуса — эмодзи не обрезается', `${railWidth}dp`);
+const railHeights = ['widget_busbus.xml', 'widget_busbus_full.xml'].map((f) => {
+  const raw = readFileSync(join(layoutDir, f), 'utf8');
+  const block = raw.slice(raw.indexOf('@+id/widget_rail'));
+  return Number((block.match(/android:layout_height="(\d+)dp"/) ?? [])[1] ?? 0);
+});
+ok(railHeights[0] === rowDp * 5 && railHeights[1] === rowDp * 9,
+  'высота растровой шкалы равна сумме строк', railHeights.join('/'));
 const refreshSizes = ['widget_busbus.xml', 'widget_busbus_compact.xml', 'widget_busbus_full.xml'].map((f) => {
   const raw = readFileSync(join(layoutDir, f), 'utf8');
   const block = raw.slice(raw.indexOf('@+id/widget_refresh'));
