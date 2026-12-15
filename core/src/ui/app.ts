@@ -120,6 +120,32 @@ const WIDGET_FONTS: { value: number; label: string }[] = [
   { value: 120, label: 'крупный' },
 ];
 
+/** Направления по маршрутам: выбор запоминается до следующей смены. */
+const DIRECTIONS_KEY = 'busbus.directions';
+
+function loadDirections(): Record<string, 'A' | 'B'> {
+  try {
+    const raw = localStorage.getItem(DIRECTIONS_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    const out: Record<string, 'A' | 'B'> = {};
+    for (const [id, dir] of Object.entries(parsed)) {
+      if (dir === 'A' || dir === 'B') out[id] = dir;
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function saveDirections(directions: Record<string, 'A' | 'B'>): void {
+  try {
+    localStorage.setItem(DIRECTIONS_KEY, JSON.stringify(directions));
+  } catch {
+    /* приватный режим — не критично */
+  }
+}
+
 function defaultWidgetLook(): WidgetLook {
   return { theme: 'auto', alpha: 100, accent: '', font: 100 };
 }
@@ -170,6 +196,16 @@ export class BusApp {
 
   /** Состояние экрана маршрута */
   private direction: 'A' | 'B' = 'A';
+
+  /**
+   * Выбранное направление по каждому маршруту.
+   *
+   * Человек смотрит один и тот же маршрут в одну сторону каждый день: раньше
+   * после возврата к маршруту направление сбрасывалось на «туда», и его
+   * приходилось переключать заново. Теперь выбор живёт до следующей смены —
+   * в том числе после перезапуска приложения.
+   */
+  private directions: Record<string, 'A' | 'B'> = loadDirections();
   private stops: RouteStop[] = [];
   private stopsLoading = false;
   private vehicles: Vehicle[] = [];
@@ -467,6 +503,18 @@ export class BusApp {
     return this.selected;
   }
 
+  /** Запомнить направление маршрута: оно переживает и выход, и перезапуск. */
+  private setDirection(routeId: string, dir: 'A' | 'B'): void {
+    this.direction = dir;
+    if (this.directions[routeId] === dir) return;
+    this.directions = { ...this.directions, [routeId]: dir };
+    saveDirections(this.directions);
+  }
+
+  private savedDirection(routeId: string): 'A' | 'B' {
+    return this.directions[routeId] ?? 'A';
+  }
+
   /** Открыть маршрут: список остановок + машины на линии. */
   /** Открытие маршрута: повторный тап по той же карточке ничего не дублирует. */
   private openingRoute: string | null = null;
@@ -481,7 +529,8 @@ export class BusApp {
     this.selected = { ...this.selected, route, status: 'loading', error: undefined };
     this.view = 'route';
     this.tab = 'routes';
-    this.direction = direction ?? 'A';
+    // Направление берём сохранённое для этого маршрута, а не всегда «туда».
+    this.setDirection(route.id, direction ?? this.savedDirection(route.id));
     this.stops = [];
     this.vehicles = [];
     this.vehiclesStatus = 'loading';
@@ -814,12 +863,17 @@ export class BusApp {
               // Поиск у каждой вкладки свой: переносить запрос «5» с маршрутов на
               // остановки бессмысленно — там он ничего не найдёт.
               if (changed) this.selected = { ...this.selected, query: '' };
+              // Тап по вкладке возвращает к её корню: из открытого маршрута — к
+              // плиткам маршрутов, из табло остановки — к списку остановок. Без
+              // этого повторный тап по «Маршрутам» оставлял тот же маршрут, и
+              // выйти к плиткам было нечем.
               this.picker = null;
-              this.view = t.id === 'routes' && this.selected.route && !changed ? 'route' : 'list';
+              this.view = 'list';
               this.board = null;
               this.renderTabbar();
               this.renderTopbar();
               this.renderSheet();
+              if (this.refs) this.refs.sheet.scrollTop = 0;
               if (changed) this.pushScreen();
             },
           },
@@ -981,7 +1035,13 @@ export class BusApp {
     this.planStatus = options.length ? 'ready' : 'empty';
   }
 
-  private planField(label: string, value: string, placeholder: string, onClick: () => void, clearable = false): HTMLElement {
+  private planField(
+    label: string,
+    value: string,
+    placeholder: string,
+    onClick: () => void,
+    target?: 'from' | 'to',
+  ): HTMLElement {
     return h(
       'div',
       { class: 'plan-field' },
@@ -990,16 +1050,18 @@ export class BusApp {
         'button',
         { class: `plan-field__value${value ? '' : ' plan-field__value--empty'}`, type: 'button', onClick },
         h('span', { class: 'row__grow' }, value || placeholder),
-        clearable && value
+        target && value
           ? h('span', {
               class: 'plan-field__clear',
               role: 'button',
               tabindex: '0',
-              title: 'Очистить',
-              'aria-label': 'Очистить',
+              title: 'Очистить поле',
+              'aria-label': 'Очистить поле',
               onClick: (e: Event) => {
                 e.stopPropagation();
-                this.planFrom = '';
+                // Чистим именно это поле: раньше кнопка всегда сбрасывала «Откуда».
+                if (target === 'from') this.planFrom = '';
+                else this.planTo = '';
                 this.computePlan();
                 this.renderSheet();
               },
@@ -1009,12 +1071,22 @@ export class BusApp {
     );
   }
 
+  /** Сбросить поездку целиком: обе остановки и подобранные варианты. */
+  private clearPlan(): void {
+    this.planFrom = '';
+    this.planTo = '';
+    this.planOptions = [];
+    this.planStatus = 'idle';
+    this.picker = null;
+    this.renderSheet();
+  }
+
   private renderPlanPanel(): HTMLElement[] {
     if (this.picker) return this.renderPickerPanel();
     const body = h('div', { class: 'sheet__body' });
     const card = h('div', { class: 'card' });
     card.append(
-      this.planField('Откуда', this.planFrom, 'Выберите остановку', () => this.openPicker('from')),
+      this.planField('Откуда', this.planFrom, 'Выберите остановку', () => this.openPicker('from'), 'from'),
       h(
         'div',
         { class: 'plan-swap' },
@@ -1036,7 +1108,7 @@ export class BusApp {
           '⇅',
         ),
       ),
-      this.planField('Куда', this.planTo, 'Выберите остановку', () => this.openPicker('to')),
+      this.planField('Куда', this.planTo, 'Выберите остановку', () => this.openPicker('to'), 'to'),
     );
     body.append(card);
 
@@ -1080,6 +1152,19 @@ export class BusApp {
           h('h2', { class: 'sheet__title' }, 'Как доехать'),
           h('div', { class: 'sheet__sub' }, this.planFrom && this.planTo ? `${this.planFrom} → ${this.planTo}` : 'Без пересадок и с пересадками'),
         ),
+        // Очистка всей поездки: одна кнопка вместо ручного сброса двух полей.
+        this.planFrom || this.planTo
+          ? h(
+              'button',
+              {
+                class: 'plan-clear',
+                type: 'button',
+                title: 'Очистить откуда и куда',
+                onClick: () => this.clearPlan(),
+              },
+              '✕ очистить',
+            )
+          : null,
       ),
       body,
     ];
@@ -2073,10 +2158,10 @@ export class BusApp {
           directionCount: 2,
           onDirection: (dir) => {
             if (this.direction === dir) return;
-            this.direction = dir;
+            const current = this.selected.route;
+            if (current) this.setDirection(current.id, dir);
             this.stops = [];
-            const route = this.selected.route;
-            if (route) void this.loadStops(route);
+            if (current) void this.loadStops(current);
             this.renderSheet();
           },
           onStop: (stop) => void this.openStopBoard(stop),

@@ -118,36 +118,49 @@ export function lineView(opts: LineViewOptions): HTMLElement {
 
   // Переключатель направления. Раньше это были две подписи вроде
   // «→ Парк «При…» с обрезкой по одной строке — их принимали за заголовок и не
-  // находили, как посмотреть остановки в обратную сторону. Теперь это явно
-  // переключатель: подпись «Направление» и две кнопки с конечными остановками.
+  // находили, как посмотреть остановки в обратную сторону, а сами плитки
+  // выглядели как выбор из списка. Теперь по краям — конечные остановки,
+  // а между ними одна кнопка со стрелками: нажал — направление поменялось и
+  // запомнилось до следующей смены.
+  const dirSide = (dir: 'A' | 'B', side: string, name: string) => {
+    const active = direction === dir;
+    return h(
+      'div',
+      {
+        class: `line__dir${active ? ' line__dir--active' : ''}`,
+        role: 'tab',
+        'aria-selected': active ? 'true' : 'false',
+        title: name,
+      },
+      h('span', { class: 'line__dir-side' }, side),
+      h('span', { class: 'line__dir-name' }, name),
+    );
+  };
+
   root.append(
     h(
       'div',
       { class: 'line__dir-head' },
       h('span', { class: 'line__dir-title' }, 'Направление'),
-      h('span', { class: 'line__dir-hint' }, 'меняет и остановки, и машины'),
+      h('span', { class: 'line__dir-hint' }, 'стрелка меняет и остановки, и машины'),
     ),
     h(
       'div',
-      { class: 'line__directions', role: 'tablist' },
-      ...[0, 1].map((i) => {
-        const dir: 'A' | 'B' = i === 0 ? 'A' : 'B';
-        const active = direction === dir;
-        const name = (i === 0 ? dirTo : dirFrom) || to;
-        return h(
-          'button',
-          {
-            class: `line__dir${active ? ' line__dir--active' : ''}`,
-            type: 'button',
-            role: 'tab',
-            'aria-selected': active ? 'true' : 'false',
-            title: name,
-            onClick: () => onDirection(dir),
-          },
-          h('span', { class: 'line__dir-side' }, i === 0 ? '→ туда' : '← обратно'),
-          h('span', { class: 'line__dir-name' }, name),
-        );
-      }),
+      { class: 'line__directions', role: 'group', 'aria-label': 'Направление маршрута' },
+      dirSide('A', '→ туда', dirTo || to),
+      h(
+        'button',
+        {
+          class: 'line__swap',
+          type: 'button',
+          title: 'Поменять направление',
+          'aria-label': 'Поменять направление',
+          onClick: () => onDirection(direction === 'A' ? 'B' : 'A'),
+        },
+        h('span', { class: 'line__swap-icon' }, '⇄'),
+        h('span', { class: 'line__swap-label' }, 'сменить'),
+      ),
+      dirSide('B', '← обратно', dirFrom || to),
     ),
   );
 

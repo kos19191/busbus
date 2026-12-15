@@ -151,6 +151,57 @@ ok(text().includes('Без пересадок'), 'есть группа «Без
 ok(!!$('.plan-card'), 'варианты поездки отрисованы');
 ok($('.plan-card').textContent.includes('Автобус'), 'в варианте указан вид транспорта', $('.plan-card').textContent.slice(0, 80));
 
+// Очистка поездки: одна кнопка вместо ручного сброса двух полей.
+const planClear = $('.plan-clear');
+ok(!!planClear, 'на экране «Как доехать» есть кнопка очистки', planClear?.textContent);
+planClear.click();
+await wait();
+ok($$('.plan-field__value--empty').length === 2, 'очистка сбрасывает обе остановки',
+  String($$('.plan-field__value--empty').length));
+ok(!$('.plan-card'), 'после очистки вариантов поездки нет');
+ok(!$('.plan-clear'), 'когда чистить нечего, кнопка скрыта');
+
+console.log('\n== Маршрут: направление и возврат к корню вкладки ==');
+const routesTab = $$('.tabbar__btn').find((b) => b.textContent.includes('Маршруты'));
+routesTab.click();
+await wait();
+const routeTiles = await waitFor(() => ($$('.route-tile').length ? $$('.route-tile') : null));
+ok(!!routeTiles, 'плитки маршрутов на месте', String(routeTiles?.length));
+routeTiles[0].click();
+await wait();
+ok(!!$('.line__dir'), 'маршрут открылся, схема на месте');
+const dirSides = $$('.line__dir');
+ok(dirSides.length === 2, 'по краям шкалы две конечные остановки', dirSides.map((d) => d.textContent).join(' | '));
+ok(dirSides[0].classList.contains('line__dir--active'), 'активна сторона «туда»', dirSides[0].className);
+const swapBtn = $('.line__swap');
+ok(!!swapBtn, 'между конечными есть кнопка смены направления', swapBtn?.textContent);
+const order = [...$('.line__directions').children];
+ok(order[1] === swapBtn, 'кнопка смены стоит ровно между конечными');
+swapBtn.click();
+await wait();
+const sidesAfter = $$('.line__dir');
+ok(sidesAfter[1].classList.contains('line__dir--active'), 'нажатие поменяло направление',
+  sidesAfter.map((d) => d.className).join(' | '));
+const savedDirs = JSON.parse(window.localStorage.getItem('busbus.directions') || '{}');
+const savedRouteId = Object.keys(savedDirs)[0];
+ok(!!savedRouteId && savedDirs[savedRouteId] === 'B', 'направление запоминается',
+  JSON.stringify(savedDirs));
+
+// Тап по активной вкладке — это возврат к её корню, а не «остаться где были».
+routesTab.click();
+await wait();
+ok(!$('.line__dir') && $$('.route-tile').length > 0, 'тап по вкладке вернул к плиткам маршрутов',
+  String($$('.route-tile').length));
+$$('.route-tile')[0].click();
+await wait();
+const reopened = $$('.line__dir');
+ok(!!reopened.length && reopened[1].classList.contains('line__dir--active'),
+  'после повторного открытия направление осталось прежним',
+  reopened.map((d) => d.className).join(' | '));
+routesTab.click();
+await wait();
+ok(!!$('.citybar__menu'), 'вернулись на главную вкладки — меню на месте');
+
 console.log('\n== Виджет ==');
 $('.citybar__menu').click();
 await wait();
