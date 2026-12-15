@@ -2,6 +2,8 @@ package ru.busbus.app;
 
 import android.Manifest;
 import android.annotation.SuppressLint;
+import android.appwidget.AppWidgetManager;
+import android.content.ComponentName;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
@@ -125,6 +127,9 @@ public class MainActivity extends AppCompatActivity {
         });
 
         webView.addJavascriptInterface(new NativeBridge(), "BusBusAndroid");
+        // Настройка виджета: веб-ядро выбирает остановку и маршрут, нативная
+        // часть сохраняет их и просит Android добавить виджет на стол.
+        webView.addJavascriptInterface(new WidgetBridge(), "BusBusWidget");
 
         webView.setWebChromeClient(new WebChromeClient() {
             @Override
@@ -256,6 +261,66 @@ public class MainActivity extends AppCompatActivity {
 
         private String errorEnvelope(String message) {
             return "{\"status\":0,\"text\":\"\",\"headers\":{},\"error\":" + JSONObject.quote(message) + "}";
+        }
+    }
+
+    /**
+     * Мост настройки виджета.
+     *
+     * Вызывается из экрана «Настройки → Виджет»: приложение знает остановки,
+     * стороны и маршруты, а виджет — только как опросить портал и нарисовать
+     * плашку. Поэтому выбор приходит сюда готовым, а не собирается в Java.
+     */
+    private class WidgetBridge {
+        /** Сохранить настройку: {stop, regnum, query, routeNumber, kind, dirLabel, title}. */
+        @android.webkit.JavascriptInterface
+        public String configure(String json) {
+            String res = BusbusWidgetProvider.saveConfig(MainActivity.this, json);
+            if ("ok".equals(res)) {
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        BusbusWidgetProvider.refreshAll(MainActivity.this);
+                    }
+                });
+            }
+            return res;
+        }
+
+        /** Что настроено сейчас — приложение показывает это на экране виджета. */
+        @android.webkit.JavascriptInterface
+        public String current() {
+            return BusbusWidgetProvider.currentConfig(MainActivity.this);
+        }
+
+        /** Попросить систему добавить виджет на рабочий стол (Android 8+). */
+        @android.webkit.JavascriptInterface
+        public boolean pin() {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false;
+            final AppWidgetManager manager = AppWidgetManager.getInstance(MainActivity.this);
+            if (!manager.isRequestPinAppWidgetSupported()) return false;
+            final ComponentName provider = new ComponentName(MainActivity.this, BusbusWidgetProvider.class);
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    manager.requestPinAppWidget(provider, null, null);
+                }
+            });
+            return true;
+        }
+    }
+
+    /**
+     * Открытие приложения освежает виджет: человек всё равно только что смотрел
+     * те же данные, а системное обновление бывает раз в полчаса.
+     */
+    @Override
+    protected void onResume() {
+        super.onResume();
+        try {
+            BusbusWidgetProvider.refreshIfStale(this, 5 * 60 * 1000L);
+        } catch (Exception ignored) {
+            // виджет — не повод падать приложению
         }
     }
 

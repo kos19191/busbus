@@ -29,6 +29,8 @@ export interface Settings {
   proxyTemplate: string;
   favorites: string[];
   recent: string[];
+  /** Любимые остановки (названия) — для поиска «откуда/куда» и виджета */
+  starredStops: string[];
   showDemoNotice: boolean;
   /**
    * Показывать на схеме машины, идущие в обратную сторону.
@@ -82,6 +84,7 @@ const DEFAULTS: Settings = {
   proxyTemplate: 'https://api.allorigins.win/raw?url={url}',
   favorites: [],
   recent: [],
+  starredStops: [],
   showDemoNotice: true,
   showReturn: true,
   refreshSec: REFRESH_LIVE_SEC,
@@ -107,6 +110,9 @@ const CLEANED_FLAG = 'favoritesCleaned';
 
 type Listener = (s: Settings) => void;
 
+/** Сколько недавних маршрутов показывать. */
+export const RECENT_LIMIT = 4;
+
 export class Store {
   private state: Settings;
   private listeners = new Set<Listener>();
@@ -119,6 +125,11 @@ export class Store {
     if (!THEMES.includes(this.state.theme)) this.state.theme = DEFAULTS.theme;
     this.state.tileScale = normalizeTileScale(this.state.tileScale, DEFAULTS.tileScale);
     this.state.nearRadiusM = NEAR_RADII.includes(this.state.nearRadiusM) ? this.state.nearRadiusM : DEFAULTS.nearRadiusM;
+    // Недавних маршрутов держим ровно четыре последних: раньше их копилось
+    // восемь, и блок «Недавние» занимал пол-экрана, дублируя «Все маршруты».
+    this.state.recent = this.normalizeRecent(this.state.recent);
+    if (!Array.isArray(this.state.starredStops)) this.state.starredStops = [];
+    this.state.starredStops = this.state.starredStops.filter((s) => typeof s === 'string' && s.trim()).slice(0, 12);
     this.migrate();
   }
 
@@ -191,9 +202,29 @@ export class Store {
     this.set({ favorites: [...favs] });
   }
 
+  private normalizeRecent(list: unknown): string[] {
+    if (!Array.isArray(list)) return [];
+    const out: string[] = [];
+    for (const id of list) {
+      if (typeof id === 'string' && id && !out.includes(id)) out.push(id);
+      if (out.length >= RECENT_LIMIT) break;
+    }
+    return out;
+  }
+
+  /** Открытый маршрут попадает в «Недавние»; храним только 4 последних. */
   pushRecent(routeKey: string): void {
-    const list = [routeKey, ...this.state.recent.filter((r) => r !== routeKey)].slice(0, 8);
-    this.set({ recent: list });
+    this.set({ recent: this.normalizeRecent([routeKey, ...this.state.recent]) });
+  }
+
+  /** Любимая остановка: звёздочка в поиске «откуда/куда» и в виджете. */
+  toggleStarredStop(name: string): void {
+    const key = name.trim();
+    if (!key) return;
+    const list = this.state.starredStops.includes(key)
+      ? this.state.starredStops.filter((s) => s !== key)
+      : [key, ...this.state.starredStops].slice(0, 12);
+    this.set({ starredStops: list });
   }
 
   subscribe(fn: Listener): () => void {
@@ -213,7 +244,9 @@ export interface SelectionState {
 
 export const emptySelection: SelectionState = {
   route: null,
-  kindFilter: 'all',
+  // Вкладка «Маршруты» открывается на автобусах: их в городе больше всего,
+  // а «Все» стоит в конце ряда чипов.
+  kindFilter: 'bus',
   query: '',
   status: 'idle',
 };

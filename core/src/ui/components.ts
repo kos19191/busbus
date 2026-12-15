@@ -31,11 +31,10 @@ export function kindChips(
   onPick: (k: TransportKind | 'all') => void,
 ): HTMLElement {
   const chips: HTMLElement[] = [];
+  // «Все» — в конце ряда: открывается вкладка на автобусах, а общий список —
+  // это уже осознанный выбор, а не первое, что попадается под палец.
   const all: TransportKind[] = ['bus', 'trolley', 'tram', 'electro'];
   const total = all.reduce((s, k) => s + (counts[k] ?? 0), 0);
-  chips.push(
-    h('button', { class: `chip${active === 'all' ? ' chip--active' : ''}`, type: 'button', onClick: () => onPick('all') }, `Все · ${total}`),
-  );
   for (const k of all) {
     const n = counts[k] ?? 0;
     if (!n) continue;
@@ -48,6 +47,9 @@ export function kindChips(
       ),
     );
   }
+  chips.push(
+    h('button', { class: `chip${active === 'all' ? ' chip--active' : ''}`, type: 'button', onClick: () => onPick('all') }, `Все · ${total}`),
+  );
   return h('div', { class: 'chip-row' }, ...chips);
 }
 
@@ -385,17 +387,37 @@ export function stopSideSwitch(
   );
 }
 
-export function stopRow(stop: Stop, onClick: () => void): HTMLElement {
+export function stopRow(stop: Stop, onClick: () => void, extra?: { starred?: boolean; onStar?: () => void; value?: string }): HTMLElement {
+  // Подпись с номерами маршрутов рисуем всегда, даже пустую: иначе строки с
+  // номерами становились выше строк без них, и названия остановок «плясали»
+  // по вертикали относительно соседей.
   return h(
     'button',
-    { class: 'row', type: 'button', onClick },
+    { class: 'row row--stop', type: 'button', onClick },
     h(
       'div',
       { class: 'row__grow' },
-      h('div', { class: 'row__title' }, stop.name),
-      stop.routes?.length ? h('div', { class: 'row__sub' }, stop.routes.slice(0, 8).map(prettyRouteId).join(' · ')) : null,
+      h('div', { class: 'row__title row__title--clamp' }, stop.name),
+      h('div', { class: 'row__sub' }, stop.routes?.length ? stop.routes.slice(0, 8).map(prettyRouteId).join(' · ') : ''),
     ),
-    h('div', { class: 'row__value' }, 'табло →'),
+    h('div', { class: 'row__value row__value--tight' }, extra?.value ?? 'табло →'),
+    extra?.onStar
+      ? h(
+          'span',
+          {
+            class: `row__star${extra.starred ? ' row__star--on' : ''}`,
+            role: 'button',
+            tabindex: '0',
+            title: extra.starred ? 'Убрать из избранных остановок' : 'В избранные остановки',
+            'aria-label': extra.starred ? 'Убрать из избранных остановок' : 'В избранные остановки',
+            onClick: (e: Event) => {
+              e.stopPropagation();
+              extra.onStar?.();
+            },
+          },
+          extra.starred ? '★' : '☆',
+        )
+      : null,
   );
 }
 

@@ -1,0 +1,168 @@
+#!/usr/bin/env node
+/**
+ * UI-проверка в jsdom: собираем веб-ядро и щёлкаем по экранам, как человек.
+ *
+ * Зачем: tsc ловит типы, но не ловит падения при отрисовке (например, шапка
+ * маршрута на экране, где маршрут ещё не выбран). Здесь проверяются те места,
+ * которые легко сломать незаметно: плашка города с погодой, порядок чипов,
+ * поиск «Откуда → Куда», выбор остановки и настройка виджета.
+ *
+ * Запуск: node core/scripts/check-ui.mjs
+ */
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { createRequire } from 'node:module';
+import { JSDOM } from 'jsdom';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const root = join(here, '..', '..');
+// esbuild стоит в web/ (зависимость vite) — второй экземпляр не тянем
+const requireWeb = createRequire(join(root, 'web', 'package.json'));
+const { buildSync } = requireWeb('esbuild');
+
+const work = mkdtempSync(join(tmpdir(), 'busbus-ui-'));
+const bundle = join(work, 'app.mjs');
+buildSync({
+  entryPoints: [join(root, 'core/src/ui/app.ts')],
+  bundle: true,
+  platform: 'browser',
+  format: 'esm',
+  outfile: bundle,
+  logLevel: 'silent',
+});
+
+const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', {
+  url: 'https://localhost/',
+  pretendToBeVisual: true,
+});
+const { window } = dom;
+window.matchMedia = window.matchMedia || (() => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+// Сети в проверке нет: погода и данные должны аккуратно отсутствовать.
+window.fetch = () => Promise.reject(new Error('offline'));
+window.localStorage.setItem('busbus.settings.v2', JSON.stringify({ mode: 'demo', theme: 'sand' }));
+
+globalThis.window = window;
+globalThis.document = window.document;
+Object.defineProperty(globalThis, 'navigator', { value: window.navigator, configurable: true });
+globalThis.HTMLElement = window.HTMLElement;
+globalThis.Node = window.Node;
+globalThis.Event = window.Event;
+globalThis.localStorage = window.localStorage;
+globalThis.history = window.history;
+globalThis.location = window.location;
+globalThis.requestAnimationFrame = (cb) => setTimeout(cb, 0);
+
+const errors = [];
+window.addEventListener('error', (e) => errors.push(String(e.message)));
+
+const { BusApp } = await import('file://' + bundle);
+const rootEl = window.document.getElementById('root');
+const app = new BusApp({ platform: 'web', version: 'test' });
+app.mount(rootEl);
+
+const wait = (ms = 60) => new Promise((r) => setTimeout(r, ms));
+await wait(400);
+
+const $ = (sel) => rootEl.querySelector(sel);
+const $$ = (sel) => [...rootEl.querySelectorAll(sel)];
+const text = () => rootEl.textContent.replace(/\s+/g, ' ');
+let failures = 0;
+const ok = (cond, msg, extra) => {
+  if (cond) console.log(`  ✓ ${msg}`);
+  else {
+    failures++;
+    console.log(`  ✗ ${msg}${extra ? ' — ' + extra : ''}`);
+  }
+};
+const typeSearch = (value) => {
+  const input = $('.picker__search input');
+  input.value = value;
+  input.dispatchEvent(new window.Event('input', { bubbles: true }));
+};
+const firstRow = () => $$('.row--stop')[0];
+
+console.log('\n== Шапка: город и погода ==');
+ok(!!$('.citybar'), 'плашка города есть');
+ok($('.citybar').textContent.includes('Красноярск'), 'в плашке город');
+ok($('.topbar').firstElementChild.classList.contains('citybar'), 'плашка стоит выше поиска');
+ok(!!$('.citybar__weather'), 'в плашке есть погода');
+ok(!!$('.searchbar__input'), 'поле поиска на месте');
+
+console.log('\n== Маршруты: чипы и поиск ==');
+const chips = $$('.chip-row .chip');
+ok(chips.length > 1, 'чипы видов транспорта есть', String(chips.length));
+ok(chips[chips.length - 1].textContent.startsWith('Все'), '«Все» — последний чип', chips.map((c) => c.textContent).join(' | '));
+ok(chips[0].classList.contains('chip--active') && chips[0].textContent.includes('Автобусы'), 'по умолчанию выбраны автобусы', chips[0].textContent);
+ok($('.searchbar__input').placeholder.includes('маршрут'), 'на вкладке маршрутов поиск по номеру', $('.searchbar__input').placeholder);
+
+console.log('\n== Как доехать ==');
+const planBtn = $$('.card--action').find((b) => b.textContent.includes('Как доехать'));
+ok(!!planBtn, 'кнопка «Как доехать» есть');
+planBtn.click();
+await wait();
+ok(text().includes('Как доехать') && text().includes('Откуда'), 'экран поездки открылся');
+
+$$('.plan-field__value')[0].click();
+await wait();
+ok(!!$('.picker__search input'), 'открылся выбор остановки');
+typeSearch('Дом ученых');
+await wait();
+ok(!!firstRow() && firstRow().textContent.includes('Дом ученых'), 'поиск нашёл остановку', firstRow()?.textContent?.slice(0, 40));
+firstRow().click();
+await wait();
+ok(text().includes('Дом ученых'), '«Откуда» выбрано');
+
+$$('.plan-field__value')[1].click();
+await wait();
+typeSearch('Восточный');
+await wait();
+ok(!!firstRow() && firstRow().textContent.includes('Восточный'), 'поиск нашёл вторую остановку', firstRow()?.textContent?.slice(0, 40));
+firstRow().click();
+await wait();
+ok(text().includes('Без пересадок'), 'есть группа «Без пересадок»');
+ok(!!$('.plan-card'), 'варианты поездки отрисованы');
+ok($('.plan-card').textContent.includes('Автобус'), 'в варианте указан вид транспорта', $('.plan-card').textContent.slice(0, 80));
+
+console.log('\n== Виджет ==');
+const settingsTab = $$('.tabbar__btn').find((b) => b.textContent.includes('Настройки'));
+settingsTab.click();
+await wait();
+const widgetBtn = $$('.card--action').find((b) => b.textContent.includes('Виджет'));
+ok(!!widgetBtn, 'в настройках есть пункт «Виджет»');
+widgetBtn.click();
+await wait();
+ok(text().includes('Виджет на рабочем столе'), 'экран виджета открылся');
+$$('.plan-field__value')[0].click();
+await wait();
+typeSearch('Сопка');
+await wait();
+firstRow().click();
+await wait();
+ok(text().includes('Направление') || text().includes('Маршрут'), 'после выбора остановки появились направление и маршрут');
+const routeChips = $$('.chip-row .chip').filter((c) => !c.textContent.startsWith('к «'));
+ok(routeChips.length > 0, 'маршруты остановки показаны чипами', String(routeChips.length));
+routeChips[0].click();
+await wait();
+const activeChip = $$('.chip-row .chip').find((c) => c.classList.contains('chip--active') && !c.textContent.startsWith('к «'));
+ok(!!activeChip, 'маршрут выбирается чипом', activeChip?.textContent);
+ok(text().includes('Виджет доступен в приложении для Android'), 'в вебе честно сказано, что виджет — в APK');
+
+console.log('\n== Остановки: свой поиск ==');
+const stopsTab = $$('.tabbar__btn').find((b) => b.textContent.includes('Остановки'));
+stopsTab.click();
+await wait();
+ok($('.searchbar__input').placeholder.includes('остановк'), 'на вкладке остановок поиск по названию', $('.searchbar__input').placeholder);
+ok($('.searchbar__input').value === '', 'запрос не переезжает между вкладками');
+ok(!!$('.row__star'), 'у остановок есть звёздочка в избранное');
+const star = $('.row__star');
+star.click();
+await wait();
+ok(app.store.get().starredStops.length === 1, 'звёздочка добавляет остановку в избранное', String(app.store.get().starredStops.length));
+
+ok(errors.length === 0, 'ошибок в консоли нет', errors.join('; '));
+
+rmSync(work, { recursive: true, force: true });
+console.log(failures ? `\nПРОВАЛЕНО проверок: ${failures}` : '\nВсе UI-проверки пройдены');
+process.exit(failures ? 1 : 0);

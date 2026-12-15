@@ -1,13 +1,15 @@
 {
   "name": "@busbus/core",
-  "version": "1.4.2",
+  "version": "1.5.0",
   "private": true,
   "description": "UI- и транспортное ядро BusBus: маршруты, схема остановок, табло, провайдеры данных Красноярска. Используется веб-версией и Android-приложением.",
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "check": "node scripts/check-parsers.mjs"
+    "check": "node scripts/check-parsers.mjs && node scripts/check-ui.mjs",
+    "check:ui": "node scripts/check-ui.mjs"
   },
   "devDependencies": {
+    "jsdom": "^31.3.0",
     "typescript": "^5.9.3"
   }
 }

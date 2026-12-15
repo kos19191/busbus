@@ -1,4 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">BusBus</string>
+
+    <string name="widget_description">BusBus: когда подойдёт автобус</string>
+    <string name="widget_refresh">Обновить прогноз</string>
 </resources>

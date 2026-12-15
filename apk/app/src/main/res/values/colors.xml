@@ -3,4 +3,11 @@
     <color name="busbus_background">#0E1116</color>
     <color name="busbus_accent">#34D399</color>
     <color name="busbus_icon_background">#0B0C10</color>
+
+    <!-- Виджет: тёплая светлая плашка, читаемая на любых обоях -->
+    <color name="widget_bg">#FFF6E9</color>
+    <color name="widget_line">#E6D9C4</color>
+    <color name="widget_ink">#241D14</color>
+    <color name="widget_muted">#8A7D6A</color>
+    <color name="widget_accent">#0F9D6F</color>
 </resources>

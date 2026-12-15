@@ -32,7 +32,9 @@ export { createProvider } from '${join(root, 'core/src/transport/index.ts').repl
 export { KIND_LABEL, KIND_COLOR } from '${join(root, 'core/src/transport/types.ts').replace(/\\\\/g, '/')}';
 export { haversineM, nearestStops, formatDistance, walkMinutes, hasGeoData } from '${join(root, 'core/src/geo.ts').replace(/\\\\/g, '/')}';
 export { parseVersion, isNewer } from '${join(root, 'core/src/update.ts').replace(/\\/g, '/')}';
-export { Store, normalizeRefreshSec, defaultRefreshSec, REFRESH_DEMO_SEC, REFRESH_LIVE_SEC, normalizeTileScale, TILE_SCALE_MIN, TILE_SCALE_MAX, THEMES } from '${join(root, 'core/src/ui/store.ts').replace(/\\/g, '/')}';
+export { Store, normalizeRefreshSec, defaultRefreshSec, REFRESH_DEMO_SEC, REFRESH_LIVE_SEC, normalizeTileScale, TILE_SCALE_MIN, TILE_SCALE_MAX, THEMES, RECENT_LIMIT } from '${join(root, 'core/src/ui/store.ts').replace(/\\/g, '/')}';
+export { planRoute, groupPlans, planSummary, planStops } from '${join(root, 'core/src/plan.ts').replace(/\\/g, '/')}';
+export { parseWeather, weatherEmoji, weatherText, weatherUrl, WEATHER_TTL_MS } from '${join(root, 'core/src/weather.ts').replace(/\\/g, '/')}';
 `,
 );
 await build({
@@ -64,6 +66,16 @@ const {
   TILE_SCALE_MIN,
   TILE_SCALE_MAX,
   THEMES,
+  RECENT_LIMIT,
+  planRoute,
+  groupPlans,
+  planSummary,
+  planStops,
+  parseWeather,
+  weatherEmoji,
+  weatherText,
+  weatherUrl,
+  WEATHER_TTL_MS,
   parseVersion,
   isNewer,
   haversineM,
@@ -726,6 +738,64 @@ ok(formatDistance(270) === '270 м', 'расстояние до километр
 ok(formatDistance(1240) === '1,2 км', 'дальше километра — в километрах', formatDistance(1240));
 ok(walkMinutes(400) === 5, 'пешком: 400 м ≈ 5 минут', String(walkMinutes(400)));
 ok(walkMinutes(20) >= 1, 'даже 20 м — хотя бы минута', String(walkMinutes(20)));
+
+console.log('\n== Как доехать: прямые маршруты и пересадки ==');
+ok(planStops().length > 600, 'в индексе поиска все остановки города', String(planStops().length));
+ok(planRoute('', 'Сопка').length === 0, 'без «откуда» вариантов нет');
+ok(planRoute('Сопка', 'Сопка').length === 0, 'откуда и куда совпали — ехать некуда');
+ok(planRoute('Такой остановки нет', 'Сопка').length === 0, 'неизвестная остановка — пусто');
+
+// 2-й автобус идёт от «Дома ученых» до восточного автовокзала без пересадок
+const direct = planRoute('Дом ученых', 'Автовокзал «Восточный» (площадка отстоя)', 2);
+ok(direct.length > 0, 'прямой маршрут найден', `${direct.length} вариантов`);
+ok(direct.some((o) => o.legs.length === 1 && o.legs[0].number === '2'), 'это автобус 2 без пересадок',
+  direct.map((o) => planSummary(o)).join(', '));
+ok(direct.every((o) => o.transfers.length === o.legs.length - 1), 'число пересадок совпадает с числом участков');
+
+const groupsDirect = groupPlans(direct);
+ok(groupsDirect[0].title === 'Без пересадок', 'первая группа — «Без пересадок»', groupsDirect[0].title);
+ok(groupsDirect[0].options.every((o) => o.legs.length === 1), 'в группе только прямые варианты');
+
+// Академгородок → Медицинский университет: есть и прямая «63», и пересадки
+const mixed = planRoute('Академгородок', 'Медицинский университет', 2);
+const groups = groupPlans(mixed);
+ok(groups.some((g) => g.transfers === 0), 'есть группа без пересадок', groups.map((g) => g.title).join(', '));
+ok(groups.some((g) => g.transfers >= 1), 'есть группа с пересадками', groups.map((g) => g.title).join(', '));
+const transfer = groups.find((g) => g.transfers >= 1)?.options[0];
+ok(!!transfer && transfer.legs.length >= 2, 'у варианта с пересадкой минимум два участка');
+ok(!!transfer && transfer.transfers[0] === transfer.legs[1].from, 'пересадка указана на остановке начала второго участка',
+  transfer ? transfer.transfers.join(', ') : '');
+ok(mixed.every((o) => o.legs.length <= 3), 'больше двух пересадок не предлагаем');
+ok(mixed.every((o) => o.legs.every((l) => l.stops > 0)), 'в каждом участке хотя бы одна остановка');
+ok(mixed.length <= 12, 'список вариантов не бесконечный', String(mixed.length));
+ok(planSummary(transfer) === transfer.legs.map((l) => l.number).join(' → '), 'подпись варианта — номера маршрутов');
+
+console.log('\n== Погода ==');
+const wNow = parseWeather({ current: { temperature_2m: -7.4, weather_code: 3, wind_speed_10m: 4.2 } }, 1000);
+ok(wNow.tempC === -7, 'температура округляется', String(wNow.tempC));
+ok(wNow.windMs === 4, 'ветер округляется', String(wNow.windMs));
+ok(weatherEmoji(3) === '☁️', 'пасмурно — облако', weatherEmoji(3));
+ok(weatherEmoji(61) === '🌧', 'дождь — дождь', weatherEmoji(61));
+ok(weatherText(wNow).includes('−7°') || weatherText(wNow).includes('-7°'), 'в строке есть температура', weatherText(wNow));
+ok(weatherText(wNow).includes('ветер 4 м/с'), 'в строке есть ветер', weatherText(wNow));
+ok(weatherText({ ...wNow, tempC: 3 }).includes('+3°'), 'плюсовая температура со знаком +', weatherText({ ...wNow, tempC: 3 }));
+let badWeather = false;
+try { parseWeather({}); } catch { badWeather = true; }
+ok(badWeather, 'пустой ответ — ошибка, а не 0 градусов');
+const wUrl = weatherUrl();
+ok(wUrl.includes('api.open-meteo.com'), 'источник погоды — Open-Meteo', wUrl.slice(0, 40));
+ok(wUrl.includes('wind_speed_unit=ms'), 'ветер в м/с');
+ok(wUrl.includes('56.0106') && wUrl.includes('92.8526'), 'запрос по центру Красноярска, а не по координатам телефона');
+
+console.log('\n== Настройки: недавние маршруты и избранные остановки ==');
+const recentStore = new Store();
+for (const id of ['bus:1', 'bus:2', 'bus:3', 'bus:4', 'bus:5', 'bus:6']) recentStore.pushRecent(id);
+ok(recentStore.get().recent.length === RECENT_LIMIT, `недавних не больше ${RECENT_LIMIT}`, String(recentStore.get().recent.length));
+ok(recentStore.get().recent[0] === 'bus:6', 'сверху самый свежий маршрут', recentStore.get().recent.join(','));
+recentStore.toggleStarredStop('Сопка');
+ok(recentStore.get().starredStops.includes('Сопка'), 'остановка добавлена в избранные');
+recentStore.toggleStarredStop('Сопка');
+ok(!recentStore.get().starredStops.includes('Сопка'), 'и убирается повторным нажатием');
 
 rmSync(work, { recursive: true, force: true });
 console.log(failures ? `\nПРОВАЛЕНО проверок: ${failures}` : '\nВсе проверки парсера пройдены');

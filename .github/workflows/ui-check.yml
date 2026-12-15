@@ -34,9 +34,9 @@ jobs:
         working-directory: web
         run: npm run build
 
-      - name: Parser checks (offline)
+      - name: Checks (parsers + UI in jsdom, offline)
         working-directory: core
-        run: node ./scripts/check-parsers.mjs
+        run: npm run check
 
       - name: Live source check (network, informational)
         working-directory: web
