@@ -96,6 +96,13 @@ public class BusbusWidgetProvider extends AppWidgetProvider {
     private static final float RAIL_DP = 17f;
 
     /**
+     * Сколько dp занимает всё, кроме шкалы: заголовок с кнопкой, крупное время,
+     * строка «где машина», подвал с погодой и поля. По этой величине считается,
+     * сколько строк шкалы влезет в плашку фактического размера.
+     */
+    private static final float CHROME_DP = 104f;
+
+    /**
      * Предел стороны растрового фона в пикселях.
      *
      * RemoteViews передаются в лаунчер через Binder, а там лимит около 1 МБ на
@@ -467,6 +474,35 @@ public class BusbusWidgetProvider extends AppWidgetProvider {
         if (variant == VARIANT_COMPACT) return R.layout.widget_busbus_compact;
         if (variant == VARIANT_FULL) return R.layout.widget_busbus_full;
         return R.layout.widget_busbus;
+    }
+
+    /**
+     * Сколько строк шкалы влезает в плашку такой высоты.
+     *
+     * Высота клетки на разных телефонах и лаунчерах разная: в маленькой
+     * плашке пять строк не помещаются и нижние обрезались бы. Поэтому строк
+     * ровно столько, сколько влезает — и всегда нечётное число, чтобы
+     * выбранная остановка стояла точно в середине.
+     */
+    private static int rowsFor(int variant, int heightDp) {
+        int max = rowsOf(variant);
+        if (max == 0) return 0;
+        int fit = Math.round((heightDp - CHROME_DP) / ROW_DP);
+        if (fit >= max) return max;
+        // Меньше трёх строк шкала теряет смысл: своя остановка + соседние.
+        int odd = fit % 2 == 0 ? fit - 1 : fit;
+        return Math.max(3, Math.min(max, odd));
+    }
+
+    /** Id строк шкалы целиком: лишние строки скрываем, а не оставляем пустыми. */
+    private static int[] rowIds(int rows) {
+        int[] all = {R.id.widget_stop1_row, R.id.widget_stop2_row, R.id.widget_stop3_row,
+                R.id.widget_stop4_row, R.id.widget_stop5_row, R.id.widget_stop6_row,
+                R.id.widget_stop7_row, R.id.widget_stop8_row, R.id.widget_stop9_row};
+        int n = Math.max(0, Math.min(rows, all.length));
+        int[] out = new int[n];
+        System.arraycopy(all, 0, out, 0, n);
+        return out;
     }
 
     /** Сколько строк остановок помещается в варианте. */
@@ -997,12 +1033,21 @@ public class BusbusWidgetProvider extends AppWidgetProvider {
         if (title.isEmpty()) title = "KrasBus";
 
         RemoteViews views = new RemoteViews(context.getPackageName(), layoutOf(variant));
-        final int rows = rowsOf(variant);
+        final int maxRows = rowsOf(variant);
+        final int[] size = sizeDp(context, manager, id);
+        // В компактную плашку шкала не влезает вовсе, в остальные — столько
+        // строк, сколько помещается по высоте клетки на этом лаунчере.
+        final int rows = rowsFor(variant, size[1]);
         final boolean hasStops = rows > 0;
         final boolean hasFooter = variant != VARIANT_COMPACT;
 
-        int[] size = sizeDp(context, manager, id);
         views.setImageViewBitmap(R.id.widget_card_bg, cardBitmap(context, size[0], size[1], look));
+        if (maxRows > 0) {
+            int[] rowIds = rowIds(maxRows);
+            for (int i = 0; i < rowIds.length; i++) {
+                views.setViewVisibility(rowIds[i], i < rows ? View.VISIBLE : View.GONE);
+            }
+        }
 
         // Заголовок и плашка маршрута
         views.setTextViewText(R.id.widget_title, title);

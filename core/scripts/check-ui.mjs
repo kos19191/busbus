@@ -393,10 +393,24 @@ ok(railWidth >= 16, 'шкала шире значка автобуса — эм�
 const railHeights = ['widget_busbus.xml', 'widget_busbus_full.xml'].map((f) => {
   const raw = readFileSync(join(layoutDir, f), 'utf8');
   const block = raw.slice(raw.indexOf('@+id/widget_rail'));
-  return Number((block.match(/android:layout_height="(\d+)dp"/) ?? [])[1] ?? 0);
+  return (block.match(/android:layout_height="([a-z_]+|\d+dp)"/) ?? [])[1] ?? '';
 });
-ok(railHeights[0] === rowDp * 5 && railHeights[1] === rowDp * 9,
-  'высота растровой шкалы равна сумме строк', railHeights.join('/'));
+ok(railHeights.every((h) => h === 'wrap_content'),
+  'высоту шкалы задаёт картинка — строк может быть меньше максимума', railHeights.join('/'));
+
+// Число строк подстраивается под высоту клетки: на низкой плашке 3 строки,
+// на высокой — все 5 (или 9 в подробной), и ничего не обрезается.
+ok(/rowsFor\(variant, size\[1\]\)/.test(widgetJava), 'число строк шкалы считается по фактической высоте плашки');
+ok(widgetJava.includes('CHROME_DP') && widgetJava.includes('ROW_DP'), 'высота строк и остального содержимого задана в dp');
+ok(/setViewVisibility\(rowIds\[i\], i < rows/.test(widgetJava),
+  'лишние строки шкалы скрываются, а не остаются пустыми');
+const rowIdsOk = ['widget_busbus.xml', 'widget_busbus_full.xml'].every((f) => {
+  const raw = readFileSync(join(layoutDir, f), 'utf8');
+  const n = (raw.match(/WidgetStopRow/g) ?? []).length;
+  for (let i = 1; i <= n; i++) if (!raw.includes(`@+id/widget_stop${i}_row`)) return false;
+  return true;
+});
+ok(rowIdsOk, 'у каждой строки шкалы есть id, чтобы её можно было скрыть');
 const refreshSizes = ['widget_busbus.xml', 'widget_busbus_compact.xml', 'widget_busbus_full.xml'].map((f) => {
   const raw = readFileSync(join(layoutDir, f), 'utf8');
   const block = raw.slice(raw.indexOf('@+id/widget_refresh'));

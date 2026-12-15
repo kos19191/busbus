@@ -131,7 +131,7 @@
             <ImageView
                 android:id="@+id/widget_rail"
                 android:layout_width="17dp"
-                android:layout_height="80dp"
+                android:layout_height="wrap_content"
                 android:contentDescription="@null"
                 android:scaleType="fitXY" />
 
@@ -142,27 +142,37 @@
                 android:layout_weight="1"
                 android:orientation="vertical">
 
-                <LinearLayout style="@style/WidgetStopRow">
+                <LinearLayout
+                    android:id="@+id/widget_stop1_row"
+                    style="@style/WidgetStopRow">
                     <TextView android:id="@+id/widget_stop1_name" style="@style/WidgetStopName" />
                     <TextView android:id="@+id/widget_stop1_time" style="@style/WidgetStopTime" />
                 </LinearLayout>
 
-                <LinearLayout style="@style/WidgetStopRow">
+                <LinearLayout
+                    android:id="@+id/widget_stop2_row"
+                    style="@style/WidgetStopRow">
                     <TextView android:id="@+id/widget_stop2_name" style="@style/WidgetStopName" />
                     <TextView android:id="@+id/widget_stop2_time" style="@style/WidgetStopTime" />
                 </LinearLayout>
 
-                <LinearLayout style="@style/WidgetStopRow">
+                <LinearLayout
+                    android:id="@+id/widget_stop3_row"
+                    style="@style/WidgetStopRow">
                     <TextView android:id="@+id/widget_stop3_name" style="@style/WidgetStopName" />
                     <TextView android:id="@+id/widget_stop3_time" style="@style/WidgetStopTime" />
                 </LinearLayout>
 
-                <LinearLayout style="@style/WidgetStopRow">
+                <LinearLayout
+                    android:id="@+id/widget_stop4_row"
+                    style="@style/WidgetStopRow">
                     <TextView android:id="@+id/widget_stop4_name" style="@style/WidgetStopName" />
                     <TextView android:id="@+id/widget_stop4_time" style="@style/WidgetStopTime" />
                 </LinearLayout>
 
-                <LinearLayout style="@style/WidgetStopRow">
+                <LinearLayout
+                    android:id="@+id/widget_stop5_row"
+                    style="@style/WidgetStopRow">
                     <TextView android:id="@+id/widget_stop5_name" style="@style/WidgetStopName" />
                     <TextView android:id="@+id/widget_stop5_time" style="@style/WidgetStopTime" />
                 </LinearLayout>
