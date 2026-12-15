@@ -4,8 +4,9 @@ import { setProxy } from '../transport/http';
 import type { DataMode, Route, RouteStop, Stop, StopBoard, TransportKind, Vehicle } from '../transport/types';
 import { CITY, KIND_COLOR, KIND_LABEL } from '../transport/types';
 import { krkCatalogEntry, krkStaticStops, krkStopSides } from '../transport/krsk';
-import { Store, defaultRefreshSec, normalizeRefreshSec, normalizeTileScale, TILE_SCALE_MIN, TILE_SCALE_MAX, type SelectionState } from './store';
+import { Store, NEAR_RADII, defaultRefreshSec, normalizeRefreshSec, normalizeTileScale, TILE_SCALE_MIN, TILE_SCALE_MAX, type SelectionState } from './store';
 import { fetchLatestRelease, isNewer, type ReleaseInfo } from '../update';
+import { formatDistance, hasGeoData, nearestStops, walkMinutes, type NearStop } from '../geo';
 import { androidBridge } from '../transport/http';
 import { h, clear } from './dom';
 import { alertDialog } from './dialogs';
@@ -758,6 +759,57 @@ export class BusApp {
 
   // ---------- остановки и табло ----------
 
+  /**
+   * Определить позицию и найти остановки рядом.
+   *
+   * Точные координаты остановок берутся из вшитого каталога (OSM), а геолокация
+   * нужна только для своей точки — поэтому после первого определения поиск
+   * работает мгновенно и без сети.
+   */
+  locateNearby(): void {
+    if (!hasGeoData()) {
+      this.near = { status: 'error', stops: [], error: 'В этой сборке нет координат остановок.' };
+      this.renderSheet();
+      return;
+    }
+    const geoApi = navigator.geolocation;
+    if (!geoApi) {
+      this.near = {
+        status: 'error',
+        stops: [],
+        error: 'Телефон не отдаёт геолокацию. Проверьте, что включён GPS и разрешён доступ для BusBus.',
+      };
+      this.renderSheet();
+      return;
+    }
+    this.near = { status: 'locating', stops: [] };
+    this.renderSheet();
+    geoApi.getCurrentPosition(
+      (pos) => {
+        const radius = this.store.get().nearRadiusM;
+        this.near = {
+          status: 'ok',
+          stops: nearestStops(pos.coords.latitude, pos.coords.longitude, radius),
+          // Точность на глаз полезна: по ней видно, почему остановки «прыгают»
+          error: pos.coords.accuracy ? `точность ±${Math.round(pos.coords.accuracy)} м` : undefined,
+          at: Date.now(),
+        };
+        this.renderSheet();
+      },
+      (err) => {
+        const message =
+          err.code === err.PERMISSION_DENIED
+            ? 'Доступ к геолокации запрещён. Разрешите его в настройках телефона для BusBus.'
+            : err.code === err.POSITION_UNAVAILABLE
+              ? 'Позиция недоступна: включите GPS или выйдите на улицу.'
+              : 'Не удалось определить позицию — попробуйте ещё раз.';
+        this.near = { status: 'error', stops: [], error: message };
+        this.renderSheet();
+      },
+      { enableHighAccuracy: false, timeout: 15000, maximumAge: 60000 },
+    );
+  }
+
   private async loadCityStops(): Promise<void> {
     if (this.stopsLoaded) return;
     try {
@@ -772,6 +824,7 @@ export class BusApp {
   private renderStopsPanel(): HTMLElement[] {
     const q = this.selected.query.toLowerCase().trim();
     const body = h('div', { class: 'sheet__body' });
+    body.append(...this.nearbyCard());
     const list = this.cityStops.filter((s) => !q || s.name.toLowerCase().includes(q));
     if (!this.cityStops.length) {
       body.append(emptyState('⏳', 'Собираем остановки…', 'Список берётся из всех маршрутов города'));
@@ -789,6 +842,14 @@ export class BusApp {
   /** Выбранная сторона остановки (номер точки в реестре портала). */
   private boardSide: number | null = null;
 
+  /** Поиск остановок рядом: состояние геолокации и найденные остановки. */
+  private near: {
+    status: 'idle' | 'locating' | 'ok' | 'error';
+    stops: NearStop[];
+    error?: string;
+    at?: number;
+  } = { status: 'idle', stops: [] };
+
   /** Последний проверенный релиз и состояние установки обновления. */
   private update: {
     status: 'idle' | 'checking' | 'ready' | 'current' | 'error' | 'downloading';
@@ -796,6 +857,110 @@ export class BusApp {
     progress?: number;
     message?: string;
   } = { status: 'idle' };
+
+  /**
+   * Карточка «Рядом со мной» на вкладке остановок.
+   *
+   * Геолокация спрашивается только по нажатию: приложение не трогает GPS
+   * само, без спроса.
+   */
+  private nearbyCard(): HTMLElement[] {
+    const near = this.near;
+    const radius = this.store.get().nearRadiusM;
+    const card = h('div', { class: 'card' });
+    const head = h('div', { class: 'row__title' }, 'Остановки рядом');
+    const hint = h(
+      'div',
+      { class: 'card__hint', style: { marginTop: '4px' } },
+      near.status === 'locating'
+        ? 'Определяю позицию…'
+        : near.status === 'error'
+          ? (near.error ?? 'Не удалось определить позицию.')
+          : near.status === 'ok'
+            ? near.stops.length
+              ? `Найдено ${near.stops.length} в радиусе ${radius} м${near.error ? ` · ${near.error}` : ''}`
+              : `В радиусе ${radius} м остановок нет — увеличьте радиус или посмотрите весь список ниже.`
+            : 'Нажмите кнопку — приложение определит, где вы, и покажет ближайшие остановки.',
+    );
+    const actions = h('div', { class: 'chip-row chip-row--wrap', style: { marginTop: '10px' } });
+    actions.append(
+      h(
+        'button',
+        {
+          class: 'btn btn--sm',
+          type: 'button',
+          onClick: () => this.locateNearby(),
+        },
+        near.status === 'locating' ? 'Определяю…' : near.status === 'ok' ? 'Обновить позицию' : 'Рядом со мной',
+      ),
+    );
+    for (const r of NEAR_RADII) {
+      actions.append(
+        h(
+          'button',
+          {
+            class: `chip${radius === r ? ' chip--active' : ''}`,
+            type: 'button',
+            onClick: () => {
+              this.store.set({ nearRadiusM: r });
+              // Радиус меняет только выборку — позицию заново не спрашиваем
+              if (near.status === 'ok') this.locateNearby();
+              else this.renderSheet();
+            },
+          },
+          `${r} м`,
+        ),
+      );
+    }
+    if (near.status === 'ok') {
+      actions.append(
+        h(
+          'button',
+          {
+            class: 'chip',
+            type: 'button',
+            onClick: () => {
+              this.near = { status: 'idle', stops: [] };
+              this.renderSheet();
+            },
+          },
+          'Скрыть',
+        ),
+      );
+    }
+    card.append(head, hint, actions);
+
+    const out: HTMLElement[] = [h('div', { class: 'section-title', style: { paddingTop: '2px' } }, 'Поиск'), card];
+    if (near.status === 'ok' && near.stops.length) {
+      out.push(
+        h(
+          'div',
+          { class: 'list' },
+          ...near.stops.map((item) =>
+            h(
+              'button',
+              {
+                class: 'row',
+                type: 'button',
+                onClick: () => {
+                  const stop = this.cityStops.find((s) => s.name === item.name) ?? ({ id: `stop:${item.name}`, name: item.name } as Stop);
+                  void this.openStopBoard(stop);
+                },
+              },
+              h(
+                'div',
+                { class: 'row__grow' },
+                h('div', { class: 'row__title' }, item.name),
+                h('div', { class: 'row__sub' }, `${formatDistance(item.meters)} · пешком ~${walkMinutes(item.meters)} мин`),
+              ),
+              h('div', { class: 'row__value' }, 'табло →'),
+            ),
+          ),
+        ),
+      );
+    }
+    return out;
+  }
 
   private async openStopBoard(stop: RouteStop | Stop): Promise<void> {
     const name = stop.name;
@@ -1228,7 +1393,7 @@ export class BusApp {
                   ? 'У вас последняя версия.'
                   : upd.status === 'error'
                     ? (upd.message ?? 'Не удалось проверить обновления. Проверьте интернет.')
-                    : 'Приложение само проверяет обновления и ставит их поверх — переносить ничего не нужно.',
+                    : 'Проверка только по кнопке — в фоне приложение в интернет не ходит. Обновление ставится поверх: настройки и закладки сохраняются.',
         ),
         h(
           'div',

@@ -82,7 +82,11 @@ function parseDirection(rows, lengthKm) {
     peak = Math.max(peak, dgt);
     clean.push(row);
   }
-  const stops = clean.map((row) => ({ name: String(row.st_title).trim(), regnum: row.st_regnum }));
+  // В названиях портала встречается HTML-разметка — в каталог её не пускаем
+    const stops = clean.map((row) => ({
+      name: String(row.st_title).replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim(),
+      regnum: row.st_regnum,
+    }));
   // Калибруемся по исходным строкам: в `clean` мог уже отрезаться хвост-круг,
   // и тогда max(dgt) не дотянет до 2000.
   const scale = metersPerDgt(stopRows, lengthKm);

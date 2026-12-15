@@ -30,6 +30,7 @@ export { loadSnapshot, SnapshotProvider } from '${join(root, 'core/src/transport
 export { DemoProvider } from '${join(root, 'core/src/data/demo.ts').replace(/\\/g, '/')}';
 export { createProvider } from '${join(root, 'core/src/transport/index.ts').replace(/\\/g, '/')}';
 export { KIND_LABEL, KIND_COLOR } from '${join(root, 'core/src/transport/types.ts').replace(/\\\\/g, '/')}';
+export { haversineM, nearestStops, formatDistance, walkMinutes, hasGeoData } from '${join(root, 'core/src/geo.ts').replace(/\\\\/g, '/')}';
 export { parseVersion, isNewer } from '${join(root, 'core/src/update.ts').replace(/\\/g, '/')}';
 export { Store, normalizeRefreshSec, defaultRefreshSec, REFRESH_DEMO_SEC, REFRESH_LIVE_SEC, normalizeTileScale, TILE_SCALE_MIN, TILE_SCALE_MAX, THEMES } from '${join(root, 'core/src/ui/store.ts').replace(/\\/g, '/')}';
 `,
@@ -65,6 +66,11 @@ const {
   THEMES,
   parseVersion,
   isNewer,
+  haversineM,
+  nearestStops,
+  formatDistance,
+  walkMinutes,
+  hasGeoData,
   KIND_LABEL,
   KIND_COLOR,
   KrskProvider,
@@ -652,7 +658,7 @@ setHttpImpl(async () => ({ status: 200, text: krkSampleText, headers: {} }));
 mem.clear();
 store = new Store();
 ok(store.get().tileScale === 1, 'плитки по умолчанию обычного размера', String(store.get().tileScale));
-ok(store.get().theme === 'dark', 'тема по умолчанию — ночная', String(store.get().theme));
+ok(store.get().theme === 'sand', 'тема по умолчанию — песочная', String(store.get().theme));
 ok(THEMES.length >= 4, 'тем несколько на выбор', THEMES.join(', '));
 
 ok(normalizeTileScale(0.5) === TILE_SCALE_MIN, 'слишком мелкий масштаб поднимается до минимума', String(normalizeTileScale(0.5)));
@@ -668,14 +674,14 @@ ok(againView.get().theme === 'amoled', 'выбранная тема запоми
 mem.clear();
 mem.set('busbus.settings.v2', JSON.stringify({ theme: 'чёрная-неизвестная', tileScale: 'ppp' }));
 const brokenView = new Store();
-ok(brokenView.get().theme === 'dark', 'неизвестная тема заменяется ночной', brokenView.get().theme);
+ok(brokenView.get().theme === 'sand', 'неизвестная тема заменяется темой по умолчанию', brokenView.get().theme);
 ok(brokenView.get().tileScale === 1, 'битый масштаб заменяется обычным', String(brokenView.get().tileScale));
 
 // старые сохранения без новых полей открываются с умолчаниями
 mem.clear();
 mem.set('busbus.settings.v2', JSON.stringify({ mode: 'live', modeDefaultedLive: true }));
 const oldSave = new Store();
-ok(oldSave.get().tileScale === 1 && oldSave.get().theme === 'dark', 'старое сохранение получает новые умолчания вида');
+ok(oldSave.get().tileScale === 1 && oldSave.get().theme === 'sand', 'старое сохранение получает новые умолчания вида');
 
 
 // --- обновления внутри приложения ---
@@ -697,6 +703,29 @@ ok(!!electro, 'электробус есть в каталоге', electro ? `${
 const electroStops = electro ? krkStaticStops(electro.id, 'A') : [];
 ok(electroStops.length > 10, 'у электробуса есть остановки', String(electroStops.length));
 ok(!!KIND_LABEL.electro && !!KIND_COLOR.electro, 'у электробуса свои подпись и цвет', KIND_LABEL.electro);
+
+
+// --- остановки рядом (координаты из OSM) ---
+ok(hasGeoData(), 'в сборке есть координаты остановок');
+// 1 градус широты ≈ 111 км — проверяем формулу на понятной величине
+const oneDeg = haversineM(56.0, 92.8, 56.01, 92.8);
+ok(oneDeg > 1000 && oneDeg < 1200, 'расстояние считается по земному шару', `${Math.round(oneDeg)} м на 0.01°`);
+ok(haversineM(56.0, 92.8, 56.0, 92.8) === 0, 'до самой себя — ноль метров');
+
+// «Дворец труда» в Красноярске: точка рядом должна попасть в радиус 500 м
+const nearPalace = nearestStops(56.0507, 92.9567, 500);
+ok(nearPalace.length > 0, 'в радиусе 500 м рядом с остановкой что-то есть', String(nearPalace.length));
+ok(nearPalace.some((s) => s.name.includes('Дворец труда')), '«Дворец труда» находится по координатам',
+  nearPalace.slice(0, 5).map((s) => `${s.name} ${s.meters}м`).join(', '));
+ok(nearPalace.every((s) => s.meters <= 500), 'за радиус ничего не выходит');
+ok(nearPalace.every((s, i) => i === 0 || s.meters >= nearPalace[i - 1].meters), 'список отсортирован по расстоянию');
+ok(nearestStops(56.0507, 92.9567, 200).length <= nearPalace.length, 'меньший радиус даёт не больше остановок');
+ok(nearestStops(0, 0, 500).length === 0, 'в океане остановок нет');
+
+ok(formatDistance(270) === '270 м', 'расстояние до километра в метрах', formatDistance(270));
+ok(formatDistance(1240) === '1,2 км', 'дальше километра — в километрах', formatDistance(1240));
+ok(walkMinutes(400) === 5, 'пешком: 400 м ≈ 5 минут', String(walkMinutes(400)));
+ok(walkMinutes(20) >= 1, 'даже 20 м — хотя бы минута', String(walkMinutes(20)));
 
 rmSync(work, { recursive: true, force: true });
 console.log(failures ? `\nПРОВАЛЕНО проверок: ${failures}` : '\nВсе проверки парсера пройдены');

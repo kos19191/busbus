@@ -329,7 +329,9 @@ export function parseKrskPayload(raw: KrkPayload | null | undefined, query: stri
     for (const row of rows) {
       if (!row || typeof row !== 'object') continue;
       if (row.obj === 'stop') {
-        const name = String(row.st_title ?? '').trim();
+        // Портал дописывает в название HTML («… <span style=…>(нет посадки)</span>»).
+        // Раньше это попадало в интерфейс как разметка — вырезаем теги.
+        const name = String(row.st_title ?? '').replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim();
         if (!name) continue;
         const time = String(row.st_arrive ?? '').trim();
         const target = /^\d{1,2}:\d{2}$/.test(time) ? hhmmToMinutes(time) : undefined;
