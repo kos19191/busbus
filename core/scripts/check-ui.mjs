@@ -167,10 +167,21 @@ routesTab.click();
 await wait();
 const routeTiles = await waitFor(() => ($$('.route-tile').length ? $$('.route-tile') : null));
 ok(!!routeTiles, 'плитки маршрутов на месте', String(routeTiles?.length));
-routeTiles[0].click();
-await wait();
-ok(!!$('.line__dir'), 'маршрут открылся, схема на месте');
-const dirSides = $$('.line__dir');
+// Остановки маршрута грузятся асинхронно: на медленном раннере переключатель
+// направления появляется не сразу, поэтому ждём его, а не «спим» фиксированно.
+const openRoute = async () => {
+  for (let i = 0; i < 40; i++) {
+    if (!$$('.route-tile').length && $$('.line__dir').length === 2) return $$('.line__dir');
+    const tile = $$('.route-tile')[0];
+    if (tile) tile.click();
+    await wait(100);
+    if ($$('.line__dir').length === 2) return $$('.line__dir');
+  }
+  return null;
+};
+const opened = await openRoute();
+ok(!!opened, 'маршрут открылся, схема на месте');
+const dirSides = opened ?? [];
 ok(dirSides.length === 2, 'по краям шкалы две конечные остановки', dirSides.map((d) => d.textContent).join(' | '));
 ok(dirSides[0].classList.contains('line__dir--active'), 'активна сторона «туда»', dirSides[0].className);
 const swapBtn = $('.line__swap');
@@ -192,12 +203,10 @@ routesTab.click();
 await wait();
 ok(!$('.line__dir') && $$('.route-tile').length > 0, 'тап по вкладке вернул к плиткам маршрутов',
   String($$('.route-tile').length));
-$$('.route-tile')[0].click();
-await wait();
-const reopened = $$('.line__dir');
-ok(!!reopened.length && reopened[1].classList.contains('line__dir--active'),
+const reopened = await openRoute();
+ok(!!reopened && reopened[1].classList.contains('line__dir--active'),
   'после повторного открытия направление осталось прежним',
-  reopened.map((d) => d.className).join(' | '));
+  (reopened ?? []).map((d) => d.className).join(' | ') ?? '');
 routesTab.click();
 await wait();
 ok(!!$('.citybar__menu'), 'вернулись на главную вкладки — меню на месте');
