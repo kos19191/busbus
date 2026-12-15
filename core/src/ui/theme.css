@@ -1592,3 +1592,42 @@ a {
 .citybar__menu--active {
   color: var(--accent);
 }
+
+/* ---------- Настройка виджета: свёрнутые разделы ---------- */
+
+/* Когда значение выбрано, длинный список маршрутов или остановок прячется в
+   такую строку: видно, что выбрано, и есть «изменить». */
+.card--summary {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  margin-top: 10px;
+  padding: 12px 14px;
+  text-align: left;
+  color: var(--text);
+  font: inherit;
+}
+
+.card--summary__label {
+  display: block;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--muted-2);
+}
+
+.card--summary__value {
+  display: block;
+  margin-top: 2px;
+  font-size: 15px;
+  font-weight: 650;
+}
+
+.card--summary__edit {
+  flex: none;
+  color: var(--accent);
+  font-size: 12.5px;
+  font-weight: 700;
+}

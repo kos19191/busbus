@@ -140,7 +140,7 @@ public class BusbusWidgetProvider extends AppWidgetProvider {
         final String query = sp.getString("query", "").trim();
         if (stop.isEmpty() || query.isEmpty()) {
             for (int id : ids) {
-                render(app, manager, id, "Настройте виджет", "Настройки → Виджет на рабочем столе", null);
+                render(app, manager, id, "Настройте виджет", null, "Настройки → Виджет на рабочем столе", null, null);
             }
             return;
         }
@@ -155,28 +155,30 @@ public class BusbusWidgetProvider extends AppWidgetProvider {
                 String weather = weatherNow(app);
                 try {
                     String[] arrival = fetchArrival(query, stop, regnum, direction);
-                    return new String[]{arrival[0], arrival[1], weather, arrival[2]};
+                    // {время до подъезда, во сколько, где машина, погода, направление, ошибка}
+                    return new String[]{arrival[0], arrival[1], arrival[2], weather, null, arrival[3]};
                 } catch (Exception e) {
-                    return new String[]{null, null, weather, "Нет связи с порталом"};
+                    return new String[]{null, null, null, weather, null, "Нет связи с порталом"};
                 }
             }
 
             @Override
             protected void onPostExecute(String[] result) {
                 String time = result[0];
-                String error = result[3];
-                String weather = result[2];
-                String sub = result[1];
-                if (sub == null) sub = dirLabel.isEmpty() ? stop : "к «" + dirLabel + "»";
+                String clock = result[1];
+                String position = result[2];
+                String weather = result[3];
+                String error = result[5];
+                String dirText = dirLabel.isEmpty() ? null : "к «" + dirLabel + "»";
                 if (error != null) {
                     // Ошибку пишем мелким шрифтом внизу: крупная строка не
                     // должна превращаться в сообщение об ошибке вместо прогноза.
                     if (time == null) time = "—";
-                    sub = sub + " · " + error;
+                    position = error;
                 } else if (time == null) {
                     time = "нет прогноза";
                 }
-                for (int id : ids) render(app, manager, id, time, sub, weather);
+                for (int id : ids) render(app, manager, id, time, clock, position, dirText, weather);
             }
         }
         new Fetch().execute();
@@ -187,7 +189,7 @@ public class BusbusWidgetProvider extends AppWidgetProvider {
      * берём прогноз прибытия (`st_arrive`) вместе с серверным временем
      * (`forecast`). Если в выбранном направлении остановки нет — смотрим другое.
      *
-     * Возвращает {через сколько, «к «…» · в 14:32», ошибка}.
+     * Возвращает {через сколько, «в 14:32», где машина, ошибка}.
      */
     private static String[] fetchArrival(String query, String stop, int regnum, String direction) throws Exception {
         String url = PORTAL + URLEncoder.encode(query, "UTF-8") + "&action=getMarshData";
@@ -210,54 +212,114 @@ public class BusbusWidgetProvider extends AppWidgetProvider {
             JSONObject root = new JSONObject(sb.toString());
             Integer forecast = hhmm(root.optString("forecast", ""));
             JSONObject tsLine = root.optJSONObject("ts_line");
-            if (tsLine == null) return new String[]{null, null, "Портал не отдал остановки"};
+            if (tsLine == null) return new String[]{null, null, null, "Портал не отдал остановки"};
 
             String other = "B".equals(direction) ? "A" : "B";
             String[] found = findArrival(tsLine, direction, stop, regnum, forecast);
             if (found == null) found = findArrival(tsLine, other, stop, regnum, forecast);
-            if (found == null) return new String[]{null, null, null};
-            return new String[]{found[0], found[1], null};
+            if (found == null) return new String[]{null, null, null, null};
+            // {«через N мин», «в 14:32», «где машина», ошибка}
+            return new String[]{found[0], found[1], found[2], null};
         } finally {
             conn.disconnect();
         }
     }
 
-    /** {«через N мин», «к «…» · в 14:32»} для одного направления или null. */
+    /**
+     * Данные для одного направления: {«через N мин», «в 14:32», где машина}.
+     *
+     * «Где машина» — ближайшая к нашей остановке машина этого направления:
+     * борт, к какой остановке едет и сколько остановок осталось до нашей.
+     * Портал ставит строку машины между строками остановок, поэтому позиция
+     * считается по числу stop-строк до неё.
+     */
     private static String[] findArrival(JSONObject tsLine, String dir, String stop, int regnum, Integer forecast) {
         JSONArray rows = tsLine.optJSONArray(dir);
         if (rows == null) return null;
-        String best = null;
-        String bestClock = null;
-        String bestNext = null;
-        int bestDiff = Integer.MAX_VALUE;
+
+        // Первый проход: где наша остановка и что она обещает по времени.
+        int ordinal = 0;
+        int targetOrdinal = -1;
+        int targetRow = -1;
+        String arrive = null;
         for (int i = 0; i < rows.length(); i++) {
             JSONObject row = rows.optJSONObject(i);
             if (row == null || !"stop".equals(row.optString("obj"))) continue;
             String title = clean(row.optString("st_title", ""));
-            if (!title.equals(stop)) continue;
-            if (regnum != 0 && row.has("st_regnum") && row.optInt("st_regnum", 0) != regnum) continue;
-            String arrive = row.optString("st_arrive", "");
-            Integer target = hhmm(arrive);
-            if (target == null) continue;
-            int diff = 0;
-            if (forecast != null) {
-                diff = target - forecast;
-                while (diff < -12 * 60) diff += 24 * 60;
-                while (diff > 12 * 60) diff -= 24 * 60;
-                if (diff < -2) continue; // уже прошёл
+            boolean ours = title.equals(stop)
+                    && (regnum == 0 || !row.has("st_regnum") || row.optInt("st_regnum", 0) == regnum);
+            if (ours && targetOrdinal < 0) {
+                targetOrdinal = ordinal;
+                targetRow = i;
+                arrive = row.optString("st_arrive", "");
             }
-            if (diff < bestDiff) {
-                bestDiff = diff;
-                best = arrive;
-                bestClock = arrive;
-                bestNext = nextStopName(rows, i);
+            ordinal++;
+        }
+        if (targetOrdinal < 0) return null;
+
+        // Второй проход: ближайшая машина перед нашей остановкой.
+        int bestDist = Integer.MAX_VALUE;
+        int bestRow = -1;
+        String bestBoard = null;
+        ordinal = 0;
+        for (int i = 0; i < targetRow; i++) {
+            JSONObject row = rows.optJSONObject(i);
+            if (row == null) continue;
+            String obj = row.optString("obj");
+            if ("stop".equals(obj)) {
+                ordinal++;
+            } else if ("ts".equals(obj)) {
+                // ordinal — номер остановки, к которой машина едет
+                int dist = targetOrdinal - ordinal;
+                if (dist >= 0 && dist < bestDist) {
+                    bestDist = dist;
+                    bestRow = i;
+                    bestBoard = row.optString("ts_numb", "").trim();
+                }
             }
         }
-        if (best == null) return null;
-        int minutes = Math.max(0, bestDiff);
-        String human = minutes == 0 ? "на остановке" : (minutes == 1 ? "через 1 мин" : "через " + minutes + " мин");
-        String sub = bestNext == null || bestNext.isEmpty() ? "в " + bestClock : "к «" + bestNext + "» · в " + bestClock;
-        return new String[]{human, sub};
+
+        // Время прибытия: если портал его дал — считаем минуты, иначе прочерк.
+        String human = null;
+        String clock = null;
+        Integer target = hhmm(arrive);
+        if (target != null) {
+            clock = "в " + arrive;
+            if (forecast != null) {
+                int diff = target - forecast;
+                while (diff < -12 * 60) diff += 24 * 60;
+                while (diff > 12 * 60) diff -= 24 * 60;
+                if (diff >= -2) {
+                    int minutes = Math.max(0, diff);
+                    human = minutes == 0 ? "на остановке" : (minutes == 1 ? "через 1 мин" : "через " + minutes + " мин");
+                }
+            }
+        }
+
+        String where = null;
+        if (bestRow >= 0) {
+            String next = nextStopName(rows, bestRow);
+            StringBuilder sb = new StringBuilder();
+            if (bestBoard != null && !bestBoard.isEmpty()) sb.append("борт ").append(bestBoard).append(" · ");
+            sb.append(next == null || next.isEmpty() ? "машина на линии" : "едет к «" + next + "»");
+            if (bestDist == 0) {
+                sb.append(" · на подходе");
+            } else {
+                sb.append(" · через ").append(bestDist).append(" ").append(stopsWord(bestDist));
+            }
+            where = sb.toString();
+        }
+        if (where == null && human == null && clock == null) return null;
+        return new String[]{human, clock, where};
+    }
+
+    /** «1 остановку», «3 остановки», «5 остановок». */
+    private static String stopsWord(int n) {
+        int m10 = n % 10;
+        int m100 = n % 100;
+        if (m10 == 1 && m100 != 11) return "остановку";
+        if (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14)) return "остановки";
+        return "остановок";
     }
 
     /** Следующая остановка после строки i — по ней узнаём направление. */
@@ -347,14 +409,13 @@ public class BusbusWidgetProvider extends AppWidgetProvider {
 
     private static void renderLoading(Context context, AppWidgetManager manager, int id) {
         SharedPreferences sp = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
-        String title = sp.getString("title", "");
         String dir = sp.getString("dirLabel", "");
-        render(context, manager, id, "обновляю…", dir.isEmpty() ? null : "к «" + dir + "»", null);
+        render(context, manager, id, "обновляю…", null, "смотрю, где машина…", dir.isEmpty() ? null : "к «" + dir + "»", null);
     }
 
     /** Собрать и отправить виджет. */
     private static void render(Context context, AppWidgetManager manager, int id,
-                               String time, String sub, String weather) {
+                               String time, String clock, String position, String dir, String weather) {
         SharedPreferences sp = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         String title = sp.getString("title", "");
         if (title.isEmpty()) title = "BusBus · выберите остановку";
@@ -362,7 +423,9 @@ public class BusbusWidgetProvider extends AppWidgetProvider {
         RemoteViews views = new RemoteViews(context.getPackageName(), R.layout.widget_busbus);
         views.setTextViewText(R.id.widget_title, title);
         views.setTextViewText(R.id.widget_time, time == null ? "—" : time);
-        views.setTextViewText(R.id.widget_dir, sub == null ? "" : sub);
+        views.setTextViewText(R.id.widget_clock, clock == null ? "" : clock);
+        views.setTextViewText(R.id.widget_position, position == null ? "" : position);
+        views.setTextViewText(R.id.widget_dir, dir == null ? "" : dir);
         views.setTextViewText(R.id.widget_weather, weather == null ? "" : weather);
 
         Intent open = new Intent(context, MainActivity.class);

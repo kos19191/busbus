@@ -153,7 +153,7 @@ const widgetBtn = $$('.card--action').find((b) => b.textContent.includes('Вид
 ok(!!widgetBtn, 'в настройках есть пункт «Виджет»');
 widgetBtn.click();
 await wait();
-ok(text().includes('Виджет на рабочем столе'), 'экран виджета открылся');
+ok($('.sheet__title')?.textContent === 'Виджет', 'экран виджета открылся', $('.sheet__title')?.textContent);
 ok(text().includes('1. Маршрут'), 'первый шаг — маршрут');
 // Кнопка добавления видна сразу и объясняет, чего не хватает.
 const saveBtnEarly = $$('.btn').find((b) => b.textContent.includes('Выберите маршрут, направление и остановку'));
@@ -161,8 +161,11 @@ ok(!!saveBtnEarly, 'кнопка добавления видна сразу и �
 
 const tiles = await waitFor(() => ($$('.route-tile').length ? $$('.route-tile') : null));
 ok(!!tiles && tiles.length > 0, 'маршруты показаны плитками', String(tiles?.length));
+ok(tiles.length <= 12, 'без запроса плитки не занимают весь экран', String(tiles.length));
 tiles[0].click();
 await wait();
+ok($$('.route-tile').length === 0, 'после выбора маршрута список маршрутов свернулся');
+ok(text().includes('Маршрут'), 'свёрнутый раздел показывает выбранный маршрут');
 ok(text().includes('2. Направление'), 'после маршрута — выбор направления');
 const dirChips = $$('.chip-row .chip').filter((c) => c.textContent.startsWith('к «'));
 ok(dirChips.length >= 1, 'направления подписаны конечными', dirChips.map((c) => c.textContent).join(' | '));
@@ -173,6 +176,8 @@ const stopRows = await waitFor(() => ($$('.row--stop').length ? $$('.row--stop')
 ok(!!stopRows, 'остановки маршрута показаны списком', String(stopRows?.length));
 stopRows[3].click();
 await wait();
+ok($$('.row--stop').length === 0, 'после выбора остановки список остановок свернулся');
+ok($$('.card--summary').length === 3, 'все три шага свёрнуты в строки-итог', String($$('.card--summary').length));
 
 // Мост нативной части подменяем: проверяем, что настройка реально уходит в APK.
 let widgetConfig = null;

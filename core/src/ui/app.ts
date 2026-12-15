@@ -86,6 +86,13 @@ export class BusApp {
   /** Фильтр списка маршрутов на экране виджета. */
   private widgetKind: TransportKind | 'all' = 'all';
   private widgetQuery = '';
+  private widgetStopQuery = '';
+  /**
+   * Какой раздел настройки виджета раскрыт. Всё остальное свёрнуто в строку-
+   * итог: длинные списки маршрутов и остановок не должны занимать экран, когда
+   * выбор уже сделан.
+   */
+  private widgetEdit: 'route' | 'direction' | 'stop' | null = 'route';
 
   private refs: { root: HTMLElement; topbar: HTMLElement; sheet: HTMLElement; tabbar: HTMLElement } | null = null;
   /** Какой экран сейчас нарисован в листе — чтобы отличить обновление от перехода. */
@@ -1149,92 +1156,132 @@ export class BusApp {
     });
   }
 
+  /**
+   * Экран настройки виджета.
+   *
+   * Порядок — маршрут → направление → остановка. Раскрыт всегда только один
+   * раздел: как только значение выбрано, список сворачивается в строку-итог, а
+   * следующий шаг открывается сам. Вернуться к правке — нажатием на итог.
+   */
   private renderWidgetPanel(): HTMLElement[] {
     const cfg = this.widgetCfg;
     const entry = cfg.routeId ? krkCatalogEntry(cfg.routeId) : undefined;
-    const dirKey = cfg.direction;
-    const dirStops = entry ? (entry.stops[dirKey] ?? []) : [];
+    const dirStops = entry ? (entry.stops[cfg.direction] ?? []) : [];
     const terminus = entry
-      ? (entry.directions?.[dirKey]?.last || dirStops[dirStops.length - 1]?.name || '')
+      ? (entry.directions?.[cfg.direction]?.last || dirStops[dirStops.length - 1]?.name || '')
       : '';
     const route = this.routes.find((r) => r.id === cfg.routeId);
     const saved = this.savedWidget();
     const body = h('div', { class: 'sheet__body' });
     const android = this.opts.platform === 'android';
 
-    body.append(
-      noteCard(
-        '📌',
-        'Виджет на рабочем столе',
-        'Сначала маршрут и направление, потом остановка — виджет покажет, через сколько минут подойдёт машина.',
-      ),
-    );
+    /** Свёрнутый раздел: заголовок, выбранное значение и «изменить». */
+    const summary = (step: 'route' | 'direction' | 'stop', title: string, value: string) =>
+      h(
+        'button',
+        {
+          class: 'card card--summary',
+          type: 'button',
+          onClick: () => {
+            this.widgetEdit = step;
+            this.renderSheet();
+          },
+        },
+        h(
+          'span',
+          { class: 'row__grow' },
+          h('span', { class: 'card--summary__label' }, title),
+          h('span', { class: 'card--summary__value' }, value),
+        ),
+        h('span', { class: 'card--summary__edit' }, 'изменить'),
+      );
+
+    if (!cfg.routeId && this.widgetEdit !== 'route') this.widgetEdit = 'route';
+    if (cfg.routeId && !cfg.stop && this.widgetEdit === null) this.widgetEdit = 'direction';
 
     // ---- 1. Маршрут ----
-    const routeCard = h('div', { class: 'card' });
-    routeCard.append(h('div', { class: 'row__title' }, '1. Маршрут'));
-    const counts: Partial<Record<TransportKind, number>> = {};
-    for (const r of this.routes) counts[r.kind] = (counts[r.kind] ?? 0) + 1;
-    routeCard.append(
-      h(
-        'div',
-        { style: { marginTop: '8px' } },
-        kindChips(this.widgetKind, counts, (k) => {
-          this.widgetKind = k;
-          this.renderSheet();
-        }),
-      ),
-    );
-    routeCard.append(
-      h(
-        'div',
-        { class: 'field', style: { margin: '8px 0 0' } },
+    if (route && this.widgetEdit !== 'route') {
+      body.append(summary('route', 'Маршрут', `${route.number} · ${KIND_LABEL[route.kind]}`));
+    } else {
+      const routeCard = h('div', { class: 'card' });
+      routeCard.append(h('div', { class: 'row__title' }, '1. Маршрут'));
+      const counts: Partial<Record<TransportKind, number>> = {};
+      for (const r of this.routes) counts[r.kind] = (counts[r.kind] ?? 0) + 1;
+      routeCard.append(
         h(
-          'input',
-          {
-            class: 'input',
-            type: 'search',
-            placeholder: 'Номер маршрута',
-            value: this.widgetQuery,
-            onInput: (e: Event) => {
-              this.widgetQuery = (e.target as HTMLInputElement).value;
-              this.renderSheet();
-              const again = this.refs?.sheet.querySelector<HTMLInputElement>('.widget-route-search input');
-              if (again) {
-                again.focus();
-                again.setSelectionRange(again.value.length, again.value.length);
-              }
-            },
-          },
+          'div',
+          { style: { marginTop: '8px' } },
+          kindChips(this.widgetKind, counts, (k) => {
+            this.widgetKind = k;
+            this.renderSheet();
+          }),
         ),
-      ),
-    );
-    const q = this.widgetQuery.trim().toLowerCase().replace(/\s+/g, '');
-    const routeList = this.routes.filter(
-      (r) => (this.widgetKind === 'all' || r.kind === this.widgetKind) && (!q || r.number.toLowerCase().includes(q)),
-    );
-    routeCard.append(
-      h(
-        'div',
-        { class: 'widget-route-search', style: { marginTop: '10px' } },
-        routeList.length
-          ? h(
-              'div',
-              { class: 'route-grid' },
-              ...routeList.map((r) =>
-                routeTile(r, r.id === cfg.routeId, () => {
-                  this.widgetCfg = { ...this.widgetCfg, routeId: r.id, stop: '', regnum: null };
-                  this.renderSheet();
-                }),
-              ),
-            )
-          : h('div', { class: 'card__hint' }, 'Ничего не нашлось — попробуйте другой номер.'),
-      ),
-    );
-    body.append(routeCard);
+      );
+      // Список показываем, пока идёт поиск: без запроса хватает чипов и плиток
+      // избранного вида транспорта, а вся сетка на 69 маршрутов только мешает.
+      routeCard.append(
+        h(
+          'div',
+          { class: 'field widget-route-search', style: { margin: '8px 0 0' } },
+          h(
+            'input',
+            {
+              class: 'input',
+              type: 'search',
+              placeholder: 'Номер маршрута',
+              value: this.widgetQuery,
+              onInput: (e: Event) => {
+                this.widgetQuery = (e.target as HTMLInputElement).value;
+                this.renderSheet();
+                const again = this.refs?.sheet.querySelector<HTMLInputElement>('.widget-route-search input');
+                if (again) {
+                  again.focus();
+                  again.setSelectionRange(again.value.length, again.value.length);
+                }
+              },
+            },
+          ),
+        ),
+      );
+      const q = this.widgetQuery.trim().toLowerCase().replace(/\s+/g, '');
+      const routeList = this.routes.filter(
+        (r) => (this.widgetKind === 'all' || r.kind === this.widgetKind) && (!q || r.number.toLowerCase().includes(q)),
+      );
+      // Без запроса показываем только короткий список: пока идёт выбор, сетка
+      // нужна, но 69 плиток — это простыня на несколько экранов.
+      const shown = q ? routeList : routeList.slice(0, 12);
+      routeCard.append(
+        h(
+          'div',
+          { style: { marginTop: '10px' } },
+          shown.length
+            ? h(
+                'div',
+                { class: 'route-grid' },
+                ...shown.map((r) =>
+                  routeTile(r, r.id === cfg.routeId, () => {
+                    this.widgetCfg = { ...this.widgetCfg, routeId: r.id, stop: '', regnum: null };
+                    this.widgetEdit = 'direction';
+                    this.widgetQuery = '';
+                    this.renderSheet();
+                  }),
+                ),
+              )
+            : h('div', { class: 'card__hint' }, 'Ничего не нашлось — попробуйте другой номер.'),
+        ),
+      );
+      if (!q && routeList.length > shown.length) {
+        routeCard.append(
+          h('div', { class: 'card__hint', style: { marginTop: '8px' } }, `Показаны первые ${shown.length} из ${routeList.length} — введите номер, чтобы найти нужный.`),
+        );
+      }
+      body.append(routeCard);
+    }
 
-    // ---- 2. Направление (относительно конечных) ----
-    if (route) {
+    // ---- 2. Направление ----
+    if (route && cfg.direction && this.widgetEdit !== 'direction' && terminus) {
+      body.append(summary('direction', 'Направление', `к «${terminus}»`));
+    } else if (route) {
       const dirCard = h('div', { class: 'card' });
       dirCard.append(h('div', { class: 'row__title' }, '2. Направление'));
       dirCard.append(
@@ -1255,6 +1302,7 @@ export class BusApp {
               title: first ? `от «${first}»` : undefined,
               onClick: () => {
                 this.widgetCfg = { ...cfg, direction: key === 'B' ? 'B' : 'A', stop: '', regnum: null };
+                this.widgetEdit = 'stop';
                 this.renderSheet();
               },
             },
@@ -1268,59 +1316,92 @@ export class BusApp {
 
     // ---- 3. Остановка ----
     if (route && dirStops.length) {
-      const stopCard = h('div', { class: 'card' });
-      stopCard.append(h('div', { class: 'row__title' }, '3. Остановка'));
-      stopCard.append(
-        h(
-          'div',
-          { class: 'card__hint', style: { marginTop: '4px' } },
-          `Остановки маршрута ${route.number} в сторону «${terminus}».`,
-        ),
-      );
-      const list = h('div', { style: { marginTop: '6px' } });
-      dirStops.forEach((st, i) => {
-        const active = cfg.stop === st.name;
-        list.append(
+      if (cfg.stop && this.widgetEdit !== 'stop') {
+        body.append(summary('stop', 'Остановка', cfg.stop));
+      } else {
+        const stopCard = h('div', { class: 'card' });
+        stopCard.append(h('div', { class: 'row__title' }, '3. Остановка'));
+        stopCard.append(
           h(
-            'button',
-            {
-              class: `row row--stop${active ? ' row--picked' : ''}`,
-              type: 'button',
-              onClick: () => {
-                this.widgetCfg = { ...cfg, stop: st.name, regnum: st.regnum ?? null };
-                this.renderSheet();
-              },
-            },
-            h(
-              'div',
-              { class: 'row__grow' },
-              h('div', { class: 'row__title row__title--clamp' }, st.name),
-              h('div', { class: 'row__sub' }, `остановка ${i + 1} из ${dirStops.length}`),
-            ),
-            active ? h('div', { class: 'row__value' }, '✓') : null,
+            'div',
+            { class: 'card__hint', style: { marginTop: '4px' } },
+            `Маршрут ${route.number} в сторону «${terminus}» — введите название, чтобы отфильтровать.`,
           ),
         );
-      });
-      stopCard.append(list);
-      body.append(stopCard);
+        stopCard.append(
+          h(
+            'div',
+            { class: 'field widget-stop-search', style: { margin: '8px 0 0' } },
+            h('input', {
+              class: 'input',
+              type: 'search',
+              placeholder: 'Название остановки',
+              value: this.widgetStopQuery,
+              onInput: (e: Event) => {
+                this.widgetStopQuery = (e.target as HTMLInputElement).value;
+                this.renderSheet();
+                const again = this.refs?.sheet.querySelector<HTMLInputElement>('.widget-stop-search input');
+                if (again) {
+                  again.focus();
+                  again.setSelectionRange(again.value.length, again.value.length);
+                }
+              },
+            }),
+          ),
+        );
+        const sq = this.widgetStopQuery.trim().toLowerCase();
+        const matches = dirStops
+          .map((st, i) => ({ st, i }))
+          .filter(({ st }) => !sq || st.name.toLowerCase().includes(sq));
+        const list = h('div', { style: { marginTop: '6px' } });
+        if (!matches.length) {
+          list.append(h('div', { class: 'card__hint' }, 'Такой остановки на этом маршруте нет.'));
+        }
+        for (const { st, i } of matches.slice(0, sq ? 60 : 12)) {
+          const active = cfg.stop === st.name;
+          list.append(
+            h(
+              'button',
+              {
+                class: `row row--stop${active ? ' row--picked' : ''}`,
+                type: 'button',
+                onClick: () => {
+                  this.widgetCfg = { ...cfg, stop: st.name, regnum: st.regnum ?? null };
+                  this.widgetEdit = null;
+                  this.widgetStopQuery = '';
+                  this.renderSheet();
+                },
+              },
+              h(
+                'div',
+                { class: 'row__grow' },
+                h('div', { class: 'row__title row__title--clamp' }, st.name),
+                h('div', { class: 'row__sub' }, `остановка ${i + 1} из ${dirStops.length}`),
+              ),
+              active ? h('div', { class: 'row__value' }, '✓') : null,
+            ),
+          );
+        }
+        stopCard.append(list);
+        if (!sq && matches.length > 12) {
+          stopCard.append(
+            h('div', { class: 'card__hint', style: { marginTop: '8px' } }, `Показаны первые 12 из ${matches.length} — введите название остановки.`),
+          );
+        }
+        body.append(stopCard);
+      }
     }
 
     // ---- Итог ----
-    const finalCard = h('div', { class: 'card' });
     const ready = !!cfg.routeId && !!cfg.stop;
-    finalCard.append(
-      h(
-        'div',
-        { class: 'row__title' },
-        ready ? `${route?.number ?? ''} · ${cfg.stop}` : 'Что будет на виджете',
-      ),
-    );
+    const finalCard = h('div', { class: 'card' });
+    finalCard.append(h('div', { class: 'row__title' }, ready ? `Виджет: ${route?.number ?? ''} · ${cfg.stop}` : 'Что будет на виджете'));
     finalCard.append(
       h(
         'div',
         { class: 'card__hint', style: { marginTop: '4px' } },
         ready
-          ? `Виджет: остановка «${cfg.stop}», направление к «${terminus}». Плюс погода и время.`
+          ? `Направление к «${terminus}». Виджет покажет, где машина сейчас, через сколько остановок будет у вас, время прибытия и погоду.`
           : 'Выберите маршрут, направление и остановку — кнопка ниже станет активной.',
       ),
     );
