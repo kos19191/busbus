@@ -101,6 +101,10 @@ ok($('.topbar').firstElementChild.classList.contains('citybar'), 'плашка �
 ok(!!$('.citybar__weather'), 'в плашке есть погода');
 ok(!!$('.searchbar__input'), 'поле поиска на месте');
 
+console.log('\n== Умолчания ==');
+ok(app.store.get().showReturn === false, 'обратные автобусы по умолчанию выключены', String(app.store.get().showReturn));
+ok(app.store.get().tileScale === 0.8, 'размер плиток по умолчанию 80 %', String(app.store.get().tileScale));
+
 console.log('\n== Маршруты: чипы и поиск ==');
 const chips = $$('.chip-row .chip');
 ok(chips.length > 1, 'чипы видов транспорта есть', String(chips.length));
@@ -111,6 +115,8 @@ ok($('.searchbar__input').placeholder.includes('маршрут'), 'на вкла
 console.log('\n== Вкладки и меню ==');
 const tabLabels = $$('.tabbar__btn').map((b) => b.textContent.trim());
 ok(tabLabels.length === 3, 'в нижнем меню три вкладки', tabLabels.join(' | '));
+ok(tabLabels[0].includes('Маршруты') && tabLabels[1].includes('Остановки') && tabLabels[2].includes('Как доехать'),
+  'порядок вкладок: маршруты → остановки → как доехать', tabLabels.join(' | '));
 ok(tabLabels.some((t) => t.includes('Как доехать')), '«Как доехать» — отдельная вкладка');
 ok(!tabLabels.some((t) => t.includes('Настройки')), 'настройки убраны из нижнего меню');
 ok(!!$('.citybar__menu'), 'в правом верхнем углу есть кнопка меню');
@@ -278,6 +284,30 @@ ok(!!star, 'у остановок есть звёздочка в избранн�
 star.click();
 await wait();
 ok(app.store.get().starredStops.length === 1, 'звёздочка добавляет остановку в избранное', String(app.store.get().starredStops.length));
+
+// Листание остановок прямо в окне табло: стрелки и свайп вбок, без возврата
+// к списку остановок.
+await wait();
+const stopRowsForBoard = $$('.row--stop');
+ok(stopRowsForBoard.length > 2, 'в списке остановок есть что листать', String(stopRowsForBoard.length));
+const listNames = stopRowsForBoard.map((r) => r.querySelector('.row__title').textContent);
+stopRowsForBoard[1].click();
+await wait();
+ok($('.board-nav'), 'в окне табло есть стрелки листания');
+ok(/остановка \d+ из \d+/.test($('.sheet__sub').textContent), 'видно, какая остановка открыта', $('.sheet__sub').textContent);
+const openName = $('.sheet__title').textContent;
+ok(openName === listNames[1], 'открылась выбранная остановка', `${openName} / ${listNames[1]}`);
+$$('.board-nav .icon-btn')[1].click();
+await wait();
+const nextName = $('.sheet__title').textContent;
+ok(nextName === listNames[2], 'стрелка «вперёд» листает на следующую остановку', `${nextName} / ${listNames[2]}`);
+$$('.board-nav .icon-btn')[0].click();
+await wait();
+ok($('.sheet__title').textContent === openName, 'стрелка «назад» возвращает на предыдущую', $('.sheet__title').textContent);
+$$('.board-nav .icon-btn')[0].click();
+await wait();
+ok($('.sheet__title').textContent === listNames[0], 'можно долистать до первой остановки списка');
+ok($$('.board-nav .icon-btn')[0].hasAttribute('disabled'), 'на первой остановке «назад» недоступна');
 
 // Строки — это <button>, а браузер центрирует текст в кнопке: без явного
 // text-align названия остановок вставали по центру (жалоба «текст пляшет»).

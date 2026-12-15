@@ -1778,3 +1778,25 @@ a {
   border-radius: 50%;
   flex: none;
 }
+
+/* ---------- Табло остановки: листание соседних остановок ---------- */
+
+.board-nav {
+  display: flex;
+  gap: 6px;
+  flex: none;
+  margin-left: 6px;
+}
+
+.icon-btn--sm {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  font-size: 18px;
+  line-height: 1;
+}
+
+.icon-btn--sm[disabled] {
+  opacity: 0.32;
+  pointer-events: none;
+}

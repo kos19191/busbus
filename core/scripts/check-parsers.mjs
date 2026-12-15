@@ -292,7 +292,8 @@ ok(store.get().mode === 'live', 'первый запуск открываетс�
 // интервал по умолчанию должен соответствовать режиму, иначе живой режим
 // начнёт дёргать портал каждые 5 секунд
 ok(store.get().refreshSec === 15, 'в живом режиме интервал по умолчанию 15 с', store.get().refreshSec);
-ok(store.get().showReturn === true, 'обратные автобусы видны по умолчанию', store.get().showReturn);
+// По просьбе пользователя обратные машины по умолчанию не показываем.
+ok(store.get().showReturn === false, 'обратные автобусы по умолчанию скрыты', store.get().showReturn);
 ok(store.get().favorites.length === 0, 'в избранном на старте пусто', JSON.stringify(store.get().favorites));
 
 // у тех, кто уже открывал приложение, 85-й лежал в localStorage как «дефолт»
@@ -322,7 +323,7 @@ ok(JSON.parse(mem.get('busbus.settings.v2')).modeChosen === true, 'выбор р
 mem.clear();
 mem.set('busbus.settings.v2', JSON.stringify({ mode: 'live', theme: 'light' }));
 store = new Store();
-ok(store.get().showReturn === true, 'без сохранённого значения обратные включены', store.get().showReturn);
+ok(store.get().showReturn === false, 'без сохранённого значения обратные скрыты', store.get().showReturn);
 ok(store.get().theme === 'light', 'старое сохранение не теряет тему', store.get().theme);
 
 // важно: миграция не должна «самозакрываться» на свежей установке, иначе
@@ -669,13 +670,14 @@ setHttpImpl(async () => ({ status: 200, text: krkSampleText, headers: {} }));
 // --- вид: темы и размер плиток ---
 mem.clear();
 store = new Store();
-ok(store.get().tileScale === 1, 'плитки по умолчанию обычного размера', String(store.get().tileScale));
+ok(store.get().tileScale === 0.8, 'плитки по умолчанию мелкие — 80 %', String(store.get().tileScale));
 ok(store.get().theme === 'sand', 'тема по умолчанию — песочная', String(store.get().theme));
 ok(THEMES.length >= 4, 'тем несколько на выбор', THEMES.join(', '));
 
 ok(normalizeTileScale(0.5) === TILE_SCALE_MIN, 'слишком мелкий масштаб поднимается до минимума', String(normalizeTileScale(0.5)));
 ok(normalizeTileScale(9) === TILE_SCALE_MAX, 'слишком крупный опускается до максимума', String(normalizeTileScale(9)));
 ok(normalizeTileScale('abc') === 1, 'мусор в масштабе не ломает вид', String(normalizeTileScale('abc')));
+ok(normalizeTileScale(undefined, 0.8) === 0.8, 'запасное значение масштаба учитывается', String(normalizeTileScale(undefined, 0.8)));
 ok(normalizeTileScale(1.23) === 1.23, 'дробный масштаб сохраняется', String(normalizeTileScale(1.23)));
 
 store.set({ tileScale: 1.3, theme: 'amoled' });
@@ -687,13 +689,15 @@ mem.clear();
 mem.set('busbus.settings.v2', JSON.stringify({ theme: 'чёрная-неизвестная', tileScale: 'ppp' }));
 const brokenView = new Store();
 ok(brokenView.get().theme === 'sand', 'неизвестная тема заменяется темой по умолчанию', brokenView.get().theme);
-ok(brokenView.get().tileScale === 1, 'битый масштаб заменяется обычным', String(brokenView.get().tileScale));
+ok(brokenView.get().tileScale === 0.8, 'битый масштаб заменяется умолчанием — 80 %', String(brokenView.get().tileScale));
 
 // старые сохранения без новых полей открываются с умолчаниями
 mem.clear();
 mem.set('busbus.settings.v2', JSON.stringify({ mode: 'live', modeDefaultedLive: true }));
 const oldSave = new Store();
-ok(oldSave.get().tileScale === 1 && oldSave.get().theme === 'sand', 'старое сохранение получает новые умолчания вида');
+ok(oldSave.get().tileScale === 0.8 && oldSave.get().theme === 'sand', 'старое сохранение получает новые умолчания вида',
+  `${oldSave.get().tileScale}/${oldSave.get().theme}`);
+ok(oldSave.get().showReturn === false, 'старое сохранение тоже без обратных автобусов', String(oldSave.get().showReturn));
 
 
 // --- обновления внутри приложения ---

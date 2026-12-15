@@ -78,7 +78,8 @@ const DEFAULTS: Settings = {
   mode: 'live',
   // По просьбе пользователя новая установка открывается в тёплой светлой теме
   theme: 'sand',
-  tileScale: 1,
+  // По просьбе пользователя плитки по умолчанию мельче — 80 %
+  tileScale: 0.8,
   nearRadiusM: 500,
   proxyEnabled: false,
   proxyTemplate: 'https://api.allorigins.win/raw?url={url}',
@@ -86,7 +87,9 @@ const DEFAULTS: Settings = {
   recent: [],
   starredStops: [],
   showDemoNotice: true,
-  showReturn: true,
+  // Обратные автобусы по умолчанию не показываем: на экране маршрута нужны
+  // только машины выбранного направления, остальное — шум.
+  showReturn: false,
   refreshSec: REFRESH_LIVE_SEC,
 };
 
@@ -146,7 +149,24 @@ export class Store {
       favoritesCleaned?: boolean;
       modeDefaultedLive?: boolean;
       modeChosen?: boolean;
+      defaultsFixed?: boolean;
     };
+    // Новые умолчания (без обратных автобусов, плитки 80 %) должны доехать и до
+    // тех, кто уже открывал приложение: иначе в localStorage навсегда остаётся
+    // старое «true/1». Меняем только нетронутые значения — свои не отбираем.
+    if (!saved.defaultsFixed) {
+      const untouchedReturn = this.state.showReturn === true;
+      const untouchedScale = this.state.tileScale === 1;
+      if (untouchedReturn || untouchedScale) {
+        this.state = {
+          ...this.state,
+          showReturn: untouchedReturn ? false : this.state.showReturn,
+          tileScale: untouchedScale ? DEFAULTS.tileScale : this.state.tileScale,
+        };
+        this.listeners.forEach((l) => l(this.state));
+      }
+      this.persist({ defaultsFixed: true });
+    }
     if (!saved.modeDefaultedLive && !saved.modeChosen) {
       // Демо в сохранении без следа выбора — это старое умолчание: раньше оно
       // проставлялось при первом запуске каждому. Кто переключал режим сам,

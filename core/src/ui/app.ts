@@ -750,9 +750,11 @@ export class BusApp {
     // «Настройки» больше не занимают вкладку: они открываются кнопкой ☰ в правом
     // верхнем углу, а освободившееся место занял поиск поездки.
     const tabs: { id: Tab; icon: string; label: string }[] = [
+      // Порядок по просьбе пользователя: остановки — вторая вкладка,
+      // «Как доехать» — последняя.
       { id: 'routes', icon: '🚌', label: 'Маршруты' },
-      { id: 'plan', icon: '🧭', label: 'Как доехать' },
       { id: 'stops', icon: '🕓', label: 'Остановки' },
+      { id: 'plan', icon: '🧭', label: 'Как доехать' },
     ];
     clear(this.refs.tabbar);
     this.refs.tabbar.style.gridTemplateColumns = `repeat(${tabs.length}, 1fr)`;
@@ -2155,7 +2157,29 @@ export class BusApp {
     return out;
   }
 
-  private async openStopBoard(stop: RouteStop | Stop): Promise<void> {
+  /**
+   * Список остановок в том же порядке, что и на вкладке: по нему листаем
+   * табло вбок, не возвращаясь к списку.
+   */
+  private stopOrder(): Stop[] {
+    const q = this.selected.query.toLowerCase().trim();
+    const list = this.cityStops.filter((s) => !q || s.name.toLowerCase().includes(q));
+    return list.length ? list : this.cityStops;
+  }
+
+  /** Соседняя остановка по списку: −1 — предыдущая, +1 — следующая. */
+  private stepStop(delta: number): void {
+    if (!this.board) return;
+    const list = this.stopOrder();
+    if (list.length < 2) return;
+    let index = list.findIndex((s) => s.name === this.board!.stopName);
+    if (index < 0) index = this.cityStops.findIndex((s) => s.name === this.board!.stopName);
+    const next = index + delta;
+    if (index < 0 || next < 0 || next >= list.length) return;
+    void this.openStopBoard(list[next], false);
+  }
+
+  private async openStopBoard(stop: RouteStop | Stop, pushHistory = true): Promise<void> {
     const name = stop.name;
     const full: Stop | undefined = 'routes' in stop
       ? stop
@@ -2170,7 +2194,7 @@ export class BusApp {
     this.boardLoading = true;
     this.renderTopbar();
     this.renderSheet();
-    this.pushScreen();
+    if (pushHistory) this.pushScreen();
     try {
       if (this.provider.stopBoard) this.board = await this.provider.stopBoard(full);
     } catch (e) {
@@ -2256,6 +2280,61 @@ export class BusApp {
         ),
       );
     }
+    // Листание остановок прямо в окне табло: соседние остановки — стрелками
+    // и свайпом вбок, возвращаться к списку для этого не нужно.
+    const order = this.stopOrder();
+    let position = order.findIndex((s) => s.name === board.stopName);
+    if (position < 0) position = this.cityStops.findIndex((s) => s.name === board.stopName);
+    const canPrev = position > 0;
+    const canNext = position >= 0 && position < order.length - 1;
+    const nav = h(
+      'div',
+      { class: 'board-nav' },
+      h(
+        'button',
+        {
+          class: 'icon-btn icon-btn--sm',
+          type: 'button',
+          'aria-label': 'Предыдущая остановка',
+          disabled: canPrev ? undefined : 'disabled',
+          onClick: () => this.stepStop(-1),
+        },
+        '‹',
+      ),
+      h(
+        'button',
+        {
+          class: 'icon-btn icon-btn--sm',
+          type: 'button',
+          'aria-label': 'Следующая остановка',
+          disabled: canNext ? undefined : 'disabled',
+          onClick: () => this.stepStop(1),
+        },
+        '›',
+      ),
+    );
+    const counter = position >= 0 && order.length ? ` · остановка ${position + 1} из ${order.length}` : '';
+    const swipe = (e: TouchEvent) => {
+      const touch = e.changedTouches && e.changedTouches[0];
+      const start = (e.currentTarget as HTMLElement & { __t0?: { x: number; y: number } }).__t0;
+      if (!touch) return;
+      if (e.type === 'touchstart') {
+        (e.currentTarget as HTMLElement & { __t0?: { x: number; y: number } }).__t0 = {
+          x: touch.clientX,
+          y: touch.clientY,
+        };
+        return;
+      }
+      if (!start) return;
+      const dx = touch.clientX - start.x;
+      const dy = touch.clientY - start.y;
+      // Свайп вбок, а не прокрутка: по вертикали человек листает табло.
+      if (Math.abs(dx) < 60 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
+      this.stepStop(dx < 0 ? 1 : -1);
+    };
+    body.addEventListener('touchstart', swipe, { passive: true });
+    body.addEventListener('touchend', swipe, { passive: true });
+
     return [
       h(
         'div',
@@ -2265,8 +2344,13 @@ export class BusApp {
           'div',
           { class: 'row__grow' },
           h('h2', { class: 'sheet__title' }, board.stopName),
-          h('div', { class: 'sheet__sub' }, sideLabel ? `Табло · в сторону ${sideLabel}` : 'Остановочное табло'),
+          h(
+            'div',
+            { class: 'sheet__sub' },
+            `${sideLabel ? `Табло · в сторону ${sideLabel}` : 'Остановочное табло'}${counter} · листайте‹›`,
+          ),
         ),
+        nav,
       ),
       body,
     ];
