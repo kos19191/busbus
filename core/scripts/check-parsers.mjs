@@ -24,11 +24,12 @@ const bundle = join(work, 'bundle.mjs');
 
 writeFileSync(
   entry,
-  `export { parseKrskPayload, krkKindOf, krkQueryOf, KrskProvider, krkAllRoutes, krkStopsIndex, krkRoutesAtStop, krkStopSides } from '${join(root, 'core/src/transport/krsk.ts').replace(/\\/g, '/')}';
+  `export { parseKrskPayload, krkKindOf, krkQueryOf, KrskProvider, krkAllRoutes, krkStopsIndex, krkRoutesAtStop, krkStopSides, krkStaticStops } from '${join(root, 'core/src/transport/krsk.ts').replace(/\\/g, '/')}';
 export { installAndroidBridge, isNativeHttp, setHttpImpl } from '${join(root, 'core/src/transport/http.ts').replace(/\\/g, '/')}';
 export { loadSnapshot, SnapshotProvider } from '${join(root, 'core/src/transport/snapshot.ts').replace(/\\/g, '/')}';
 export { DemoProvider } from '${join(root, 'core/src/data/demo.ts').replace(/\\/g, '/')}';
 export { createProvider } from '${join(root, 'core/src/transport/index.ts').replace(/\\/g, '/')}';
+export { KIND_LABEL, KIND_COLOR } from '${join(root, 'core/src/transport/types.ts').replace(/\\\\/g, '/')}';
 export { parseVersion, isNewer } from '${join(root, 'core/src/update.ts').replace(/\\/g, '/')}';
 export { Store, normalizeRefreshSec, defaultRefreshSec, REFRESH_DEMO_SEC, REFRESH_LIVE_SEC, normalizeTileScale, TILE_SCALE_MIN, TILE_SCALE_MAX, THEMES } from '${join(root, 'core/src/ui/store.ts').replace(/\\/g, '/')}';
 `,
@@ -64,11 +65,14 @@ const {
   THEMES,
   parseVersion,
   isNewer,
+  KIND_LABEL,
+  KIND_COLOR,
   KrskProvider,
   krkAllRoutes,
   krkStopsIndex,
   krkRoutesAtStop,
   krkStopSides,
+  krkStaticStops,
 } = await import('file://' + bundle);
 
 let failures = 0;
@@ -681,6 +685,18 @@ ok(isNewer('1.3.9', '1.3.8'), 'новая версия определяется'
 ok(!isNewer('1.3.8', '1.3.8'), 'та же версия не считается обновлением');
 ok(!isNewer('1.3.7', '1.3.8'), 'старая версия не предлагается');
 ok(isNewer('1.10.0', '1.9.0'), 'сравнение по числам, а не по строкам');
+
+
+// --- электробус ---
+// Портал отдаёт электробус по m=1 (ts_type_id=7), а с суффиксом «1э» —
+// пустой ответ, поэтому маршрута не было в приложении вовсе.
+ok(krkQueryOf('1', 'electro') === '1', 'электробус запрашивается без суффикса', krkQueryOf('1', 'electro'));
+ok(krkKindOf('1э') === 'electro', 'суффикс «э» всё ещё распознаётся как электробус');
+const electro = krkAllRoutes().find((r) => r.kind === 'electro');
+ok(!!electro, 'электробус есть в каталоге', electro ? `${electro.number}: ${electro.from} → ${electro.to}` : 'нет');
+const electroStops = electro ? krkStaticStops(electro.id, 'A') : [];
+ok(electroStops.length > 10, 'у электробуса есть остановки', String(electroStops.length));
+ok(!!KIND_LABEL.electro && !!KIND_COLOR.electro, 'у электробуса свои подпись и цвет', KIND_LABEL.electro);
 
 rmSync(work, { recursive: true, force: true });
 console.log(failures ? `\nПРОВАЛЕНО проверок: ${failures}` : '\nВсе проверки парсера пройдены');
