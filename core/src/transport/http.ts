@@ -3,12 +3,19 @@
  * В вебе используется fetch, в Android — нативная реализация (передаётся через setHttpImpl).
  */
 
+import { journalLog } from '../journal';
+
 export interface HttpRequest {
   url: string;
   method?: 'GET' | 'POST';
   /** Прокси-префикс, например https://cors.example/?url= */
   headers?: Record<string, string>;
   timeoutMs?: number;
+  /**
+   * Писать ли запрос в журнал сбоев. Проверки связи ставят false: иначе
+   * неудачная проверка записывалась бы в журнал и запускала следующую по кругу.
+   */
+  journal?: boolean;
 }
 
 export interface HttpResponse {
@@ -75,6 +82,10 @@ interface AndroidBridge {
   canInstall?: () => boolean;
   /** Скачать APK и открыть системный установщик; прогресс — в window.BusBusUpdate */
   downloadAndInstall?: (url: string) => void;
+  /** Сохранить журнал в файл и открыть «Поделиться» (мессенджеры, почта) */
+  shareJournal?: (text: string) => string;
+  /** Открыть ссылку в системном браузере (в APK window.open не работает) */
+  openExternal?: (url: string) => void;
 }
 
 /** Нативный мост, если приложение запущено в APK. */
@@ -171,8 +182,43 @@ export function installAndroidBridge(): boolean {
   return true;
 }
 
+/**
+ * Адрес без длинного запроса: в журнале важно, куда ходили, а не весь payload.
+ */
+function shortUrl(url: string): string {
+  const cut = url.length > 160 ? `${url.slice(0, 160)}…` : url;
+  return cut;
+}
+
+/**
+ * Запрос с записью в журнал.
+ *
+ * В журнал попадают только сбои и медленные ответы: держать в нём каждый
+ * удачный опрос смысла нет — иначе за час работы там будет тысяча строк и
+ * полный лог погоды. Успешные проверки портала пишет уже сам журнал связи.
+ */
 export async function httpGet(url: string, opts: Partial<HttpRequest> = {}): Promise<HttpResponse> {
-  return impl({ ...opts, url, method: 'GET' });
+  const started = Date.now();
+  const toJournal = opts.journal !== false;
+  try {
+    const res = await impl({ ...opts, url, method: 'GET' });
+    const ms = Date.now() - started;
+    if (!toJournal) return res;
+    if (res.status >= 400) {
+      journalLog('warn', 'сеть', `источник ответил ${res.status}`, `${shortUrl(url)} · ${ms} мс`);
+    } else if (ms > 4000) {
+      journalLog('warn', 'сеть', `медленный ответ, ${(ms / 1000).toFixed(1)} с`, shortUrl(url));
+    }
+    return res;
+  } catch (e) {
+    if (!toJournal) throw e;
+    const err = e as Error | undefined;
+    const ms = Date.now() - started;
+    const name = err && err.name && err.name !== 'Error' ? `${err.name}: ` : '';
+    const text = `${name}${(err && err.message) || String(e)}`.trim() || 'запрос не удался';
+    journalLog('error', 'сеть', text, `${shortUrl(url)} · ${ms} мс`);
+    throw e;
+  }
 }
 
 /** Прокси включается пользователем в настройках (веб-версия). Формат: {url} — куда подставить адрес. */

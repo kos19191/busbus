@@ -280,6 +280,78 @@ public class MainActivity extends AppCompatActivity {
         public void downloadAndInstall(String url) {
             installUpdateFrom(url);
         }
+
+        /**
+         * Сохранить журнал в текстовый файл и открыть «Поделиться».
+         *
+         * Дальше человек сам выбирает мессенджер: Telegram, WhatsApp, почту.
+         * Файл кладём в кэш и отдаём через FileProvider — без этого Android
+         * не даёт другому приложению прочитать наш файл.
+         */
+        @android.webkit.JavascriptInterface
+        public String shareJournal(String text) {
+            try {
+                java.io.File dir = new java.io.File(getCacheDir(), "logs");
+                if (!dir.exists() && !dir.mkdirs()) return "Не удалось создать папку для журнала";
+                // Старые выгрузки не копим: место на телефоне не бесконечное.
+                java.io.File[] old = dir.listFiles();
+                if (old != null) {
+                    for (java.io.File f : old) {
+                        if (f.isFile() && !f.delete()) break;
+                    }
+                }
+                String stamp = new java.text.SimpleDateFormat("yyyyMMdd-HHmm", java.util.Locale.US)
+                        .format(new java.util.Date());
+                final java.io.File file = new java.io.File(dir, "krasbus-log-" + stamp + ".txt");
+                java.io.OutputStream out = new java.io.FileOutputStream(file);
+                try {
+                    out.write((text == null ? "" : text).getBytes("UTF-8"));
+                } finally {
+                    out.close();
+                }
+                final android.net.Uri uri = androidx.core.content.FileProvider.getUriForFile(
+                        MainActivity.this, getPackageName() + ".fileprovider", file);
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        try {
+                            Intent send = new Intent(Intent.ACTION_SEND);
+                            send.setType("text/plain");
+                            send.putExtra(Intent.EXTRA_STREAM, uri);
+                            send.putExtra(Intent.EXTRA_SUBJECT, "KrasBus: журнал связи");
+                            send.putExtra(Intent.EXTRA_TEXT, "Журнал KrasBus: что происходило со связью в приложении.");
+                            send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                            Intent chooser = Intent.createChooser(send, "Отправить журнал");
+                            chooser.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                                    | Intent.FLAG_ACTIVITY_NEW_TASK);
+                            startActivity(chooser);
+                        } catch (Exception e) {
+                            jsCallback("window.BusBusJournal&&BusBusJournal.onError",
+                                    "Нет приложения для отправки: " + e.getMessage());
+                        }
+                    }
+                });
+                return "ok";
+            } catch (Exception e) {
+                return "Журнал: " + String.valueOf(e.getMessage());
+            }
+        }
+
+        /** Открыть ссылку в системном браузере (значок города — сайт портала). */
+        @android.webkit.JavascriptInterface
+        public void openExternal(final String url) {
+            if (url == null || !(url.startsWith("https://") || url.startsWith("http://"))) return;
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        startActivity(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)));
+                    } catch (Exception ignored) {
+                        // браузера нет — остаёмся в приложении
+                    }
+                }
+            });
+        }
     }
 
     /** Один GET-запрос к порталу: общий код для sync- и async-моста. */

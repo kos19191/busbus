@@ -9,7 +9,17 @@ import { fetchLatestRelease, isNewer, type ReleaseInfo } from '../update';
 import { formatDistance, hasGeoData, nearestStops, walkMinutes, type NearStop } from '../geo';
 import { groupPlans, planRoute, planStops, planSummary, type PlanOption } from '../plan';
 import { cachedWeather, fetchWeather, weatherLabel, weatherText, type WeatherNow } from '../weather';
-import { androidBridge } from '../transport/http';
+import { androidBridge, httpGet, isNativeHttp } from '../transport/http';
+import { snapshotUrl } from '../transport/snapshot';
+import {
+  journalClear,
+  journalCounts,
+  journalList,
+  journalLog,
+  journalOnChange,
+  journalText,
+  journalTime,
+} from '../journal';
 import { h, clear } from './dom';
 import { alertDialog } from './dialogs';
 import {
@@ -26,6 +36,9 @@ import {
   stopSideSwitch,
   vehicleCard,
 } from './components';
+
+/** Сайт портала: открывается по нажатию на значок города. */
+export const SITE_URL = 'https://mu-kgt.ru/';
 
 type Tab = 'routes' | 'plan' | 'stops' | 'settings';
 type View = 'list' | 'route' | 'vehicle' | 'board' | 'plan' | 'widget';
@@ -312,9 +325,16 @@ export class BusApp {
     this.renderSheet();
     void this.loadRoutes();
     void this.loadWeather();
+    this.startJournal();
     document.addEventListener('visibilitychange', () => {
-      if (document.hidden) this.stopPolling();
-      else if (this.view === 'route') this.startPolling();
+      if (document.hidden) {
+        this.stopPolling();
+        // Журнал в фоне не проверяет сеть: лишние запросы без пользы.
+        this.stopWatchdog();
+      } else {
+        if (this.view === 'route') this.startPolling();
+        this.startWatchdog();
+      }
     });
   }
 
@@ -631,6 +651,12 @@ export class BusApp {
       if (!fresh()) return;
       this.vehiclesStatus = 'error';
       this.vehiclesError = (e as Error).message;
+      journalLog(
+        'error',
+        'экран',
+        `маршрут ${this.selected.route?.number ?? '?'} не загрузился: ${(e as Error).message}`,
+        `направление ${this.direction} · режим ${this.store.get().mode}`,
+      );
       this.renderSheet();
       return;
     }
@@ -818,7 +844,19 @@ export class BusApp {
         h(
           'div',
           { class: 'citybar__city' },
-          h('span', { class: 'citybar__icon' }, '📍'),
+          // Значок города — кнопка на сам сайт портала: там можно посмотреть
+          // расписание глазами, не полагаясь на наше приложение.
+          h(
+            'button',
+            {
+              class: 'citybar__icon citybar__site',
+              type: 'button',
+              title: 'Открыть сайт mu-kgt.ru',
+              'aria-label': 'Открыть сайт портала mu-kgt.ru в браузере',
+              onClick: () => this.openSite(SITE_URL),
+            },
+            '📍',
+          ),
           h('span', { class: 'citybar__name' }, CITY.title),
         ),
         weatherBtn,
@@ -859,6 +897,21 @@ export class BusApp {
    * только при открытии и по нажатию на плашку.
    */
   private weatherLoading = false;
+  /** Пара повторных попыток загрузить погоду: она часто отваливается разово. */
+  private weatherRetries = 0;
+  private weatherRetryTimer: ReturnType<typeof setTimeout> | null = null;
+
+  // ---------- журнал связи ----------
+
+  /** Плановая проверка источника, пока приложение открыто. */
+  private watchdog: ReturnType<typeof setInterval> | null = null;
+  /** Проверка сразу после сбоя — с небольшой задержкой, чтобы не дублировать. */
+  private probeTimer: ReturnType<typeof setTimeout> | null = null;
+  private offJournal: (() => void) | null = null;
+  private lastProbeAt = 0;
+  private probeBusy = false;
+  private probeFails = 0;
+  private lastProbeOkLog = 0;
 
   private async loadWeather(force = false): Promise<void> {
     if (this.weatherLoading) return;
@@ -872,10 +925,224 @@ export class BusApp {
     this.weatherLoading = false;
     if (w) {
       this.weather = w;
+      this.weatherRetries = 0;
       this.renderTopbar();
-    } else if (force) {
-      this.toast('Погода недоступна — нет связи');
+    } else {
+      journalLog('warn', 'погода', 'погода не загрузилась: Open-Meteo не ответил', this.opts.platform === 'android' ? 'Android' : 'веб');
+      if (force) this.toast('Погода недоступна — нет связи');
+      // Один-два повтора: чаще всего связь пропадает на секунды, и погода
+      // возвращается сама, без участия человека. Больше двух не пробуем —
+      // иначе на мёртвой сети это превратится в вечный опрос.
+      if (!this.weatherRetryTimer && this.weatherRetries < 2) {
+        this.weatherRetries += 1;
+        this.weatherRetryTimer = setTimeout(() => {
+          this.weatherRetryTimer = null;
+          void this.loadWeather(false);
+        }, 15_000);
+      }
     }
+  }
+
+  // ---------- журнал сбоев и связи ----------
+
+  /**
+   * Включить журнал при запуске.
+   *
+   * Пишем сам запуск (по нему видно, сколько раз человек открывал приложение),
+   * сбои отрисовки, ошибки JS и промисов. Это не аналитика: строки лежат в
+   * localStorage телефона и никуда не отправляются, пока их не выгрузят.
+   */
+  private startJournal(): void {
+    this.logStart();
+    if (typeof window === 'undefined' || (window as unknown as { __busbusJournal?: boolean }).__busbusJournal) return;
+    (window as unknown as { __busbusJournal?: boolean }).__busbusJournal = true;
+    window.addEventListener('error', (e) => {
+      const err = (e as ErrorEvent).error as Error | undefined;
+      journalLog('error', 'js', 'сбой в приложении', err?.stack ?? (e as ErrorEvent).message);
+    });
+    window.addEventListener('unhandledrejection', (e) => {
+      const reason = (e as PromiseRejectionEvent).reason as Error | undefined;
+      journalLog('error', 'js', 'необработанная ошибка', reason?.stack ?? String(reason));
+    });
+    this.startWatchdog();
+    // Нативная часть сообщает сюда, если «Поделиться» не сработало (нет
+    // приложения, куда отправить файл).
+    (globalThis as unknown as { BusBusJournal?: { onError: (msg: string) => void } }).BusBusJournal = {
+      onError: (msg: string) => this.toast(msg),
+    };
+  }
+
+  private logStart(): void {
+    const s = this.store.get();
+    const version = this.opts.version ?? androidBridge()?.versionName?.() ?? '?';
+    journalLog(
+      'info',
+      'запуск',
+      `приложение открыто · ${version}`,
+      `${this.opts.platform === 'android' ? 'Android' : 'веб'} · ${s.mode === 'demo' ? 'демо' : 'живой режим'} · ${this.refreshSeconds() ? `обновление ${this.refreshSeconds()} с` : 'автообновление выкл'}`,
+    );
+  }
+
+  /**
+   * Фоновая проверка связи.
+   *
+   * Пока приложение открыто, раз в две минуты делаем один короткий запрос к
+   * источнику: жив ли он. В фоне проверок нет — журнал не должен стоить
+   * батареи. После любого сбоя проверка идёт сразу (через 1,5 с): тогда в файле
+   * рядом стоят «запрос упал» и «сайт ответил» — сразу видно, кто виноват.
+   */
+  startWatchdog(): void {
+    if (this.watchdog) return;
+    this.offJournal = journalOnChange((entry) => {
+      if (entry.level !== 'error' || entry.scope === 'связь' || this.probeBusy) return;
+      if (this.probeTimer) clearTimeout(this.probeTimer);
+      this.probeTimer = setTimeout(() => void this.probeSource('проверка сразу после сбоя'), 1500);
+    });
+    this.watchdog = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      void this.probeSource('плановая проверка');
+    }, 120_000);
+  }
+
+  stopWatchdog(): void {
+    if (this.watchdog) clearInterval(this.watchdog);
+    if (this.probeTimer) clearTimeout(this.probeTimer);
+    this.watchdog = null;
+    this.probeTimer = null;
+    this.offJournal?.();
+    this.offJournal = null;
+  }
+
+  /** Куда стучимся проверкой: в APK — портал, в вебе — срез, из которого берём данные. */
+  private probeUrl(): string {
+    return isNativeHttp() ? SITE_URL : snapshotUrl();
+  }
+
+  /** Один запрос к источнику с записью результата в журнал. */
+  async probeSource(reason: string): Promise<void> {
+    if (this.probeBusy) return;
+    if (Date.now() - this.lastProbeAt < 5000) return;
+    this.probeBusy = true;
+    this.lastProbeAt = Date.now();
+    const started = Date.now();
+    try {
+      // journal: false — иначе неудачная проверка сама себя записывала бы в
+      // журнал и запускала следующую проверку по кругу.
+      const res = await httpGet(this.probeUrl(), { timeoutMs: 12000, journal: false });
+      const ms = Date.now() - started;
+      this.probeFails = 0;
+      if (ms > 6000 || Date.now() - this.lastProbeOkLog > 10 * 60_000) {
+        this.lastProbeOkLog = Date.now();
+        journalLog('info', 'связь', `источник отвечает: ${res.status}, ${ms} мс`, `${reason} · значит связь у телефона есть`);
+      }
+    } catch (e) {
+      this.probeFails += 1;
+      const err = e as Error | undefined;
+      const msg = `${err?.name && err.name !== 'Error' ? `${err.name}: ` : ''}${(err && err.message) || String(e)}`;
+      journalLog('error', 'связь', `источник не отвечает: ${msg}`, `${reason} · подряд: ${this.probeFails}`);
+    } finally {
+      this.probeBusy = false;
+    }
+  }
+
+  /** Текст файла журнала: шапка с версией и состоянием сети, дальше записи. */
+  journalFileText(): string {
+    const s = this.store.get();
+    const nav = typeof navigator !== 'undefined' ? navigator : undefined;
+    const connection = (nav as unknown as { connection?: { effectiveType?: string } } | undefined)?.connection;
+    return journalText({
+      version: this.opts.version ?? androidBridge()?.versionName?.(),
+      platform: this.opts.platform === 'android' ? 'Android' : 'веб',
+      mode: s.mode,
+      refreshSec: this.refreshSeconds(),
+      online: nav ? nav.onLine : undefined,
+      connection: connection?.effectiveType ?? '',
+      screen: `${this.tab}/${this.view}`,
+    });
+  }
+
+  private journalFileName(): string {
+    const d = new Date();
+    const p = (n: number) => String(n).padStart(2, '0');
+    return `krasbus-log-${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}.txt`;
+  }
+
+  /**
+   * Выгрузить журнал: в APK — файл в «Поделиться» (Telegram, WhatsApp, почта),
+   * в вебе — обычное скачивание. Файл текстовый, его можно отправить как есть.
+   */
+  async shareJournal(): Promise<void> {
+    const text = this.journalFileText();
+    const native = androidBridge();
+    if (native?.shareJournal) {
+      try {
+        const res = native.shareJournal(text);
+        if (res && res !== 'ok') this.toast(res);
+        else this.toast('Журнал сохранён — выберите, куда отправить');
+      } catch (e) {
+        this.toast(`Журнал: ${(e as Error).message}`);
+      }
+      return;
+    }
+    try {
+      const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = h('a', { href: url, download: this.journalFileName() });
+      document.body.append(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+      this.toast('Файл журнала сохранён');
+    } catch {
+      await this.copyJournal();
+    }
+  }
+
+  /** Скопировать журнал текстом — на случай, если файл отправить некуда. */
+  async copyJournal(): Promise<void> {
+    const text = this.journalFileText();
+    try {
+      await navigator.clipboard.writeText(text);
+      this.toast('Журнал скопирован в буфер');
+      return;
+    } catch {
+      /* старый WebView: копируем через скрытое поле */
+    }
+    try {
+      const area = document.createElement('textarea');
+      area.value = text;
+      document.body.append(area);
+      area.select();
+      document.execCommand('copy');
+      area.remove();
+      this.toast('Журнал скопирован в буфер');
+    } catch {
+      this.toast('Не удалось скопировать — выгрузите файл');
+    }
+  }
+
+  /** Проверить источник прямо сейчас, не дожидаясь плановой проверки. */
+  async probeNow(): Promise<void> {
+    this.toast('Проверяю источник…');
+    this.lastProbeAt = 0;
+    await this.probeSource('проверка по кнопке');
+    this.renderSheet();
+  }
+
+  clearJournal(): void {
+    journalClear();
+    this.renderSheet();
+    this.toast('Журнал очищен');
+  }
+
+  /** Открыть сайт портала: в APK — системный браузер, в вебе — новая вкладка. */
+  private openSite(url: string): void {
+    const native = androidBridge();
+    if (native?.openExternal) {
+      native.openExternal(url);
+      return;
+    }
+    window.open(url, '_blank', 'noopener');
   }
 
   // ---------- нижняя панель ----------
@@ -2743,6 +3010,63 @@ export class BusApp {
 
   // ---------- настройки ----------
 
+  /**
+   * Журнал в настройках: сколько записей, последние строки и кнопки.
+   *
+   * Нужен ровно для одного: когда приложение говорит «нет связи», а сайт
+   * открывается, — выгрузить файл и переслать его, вместо объяснений словами.
+   */
+  private renderJournalCard(): HTMLElement[] {
+    const counts = journalCounts();
+    const last = journalList().slice(-4).reverse();
+    const levelName: Record<string, string> = { error: 'ошибка', warn: 'внимание', info: 'инфо' };
+    return [
+      h(
+        'div',
+        { class: 'card', 'data-journal': '1' },
+        h('div', { class: 'row__title' }, 'Журнал связи и ошибок'),
+        h(
+          'div',
+          { class: 'card__hint', style: { marginTop: '4px' } },
+          'Пишем каждый сбой: не дошёл запрос к порталу, пропала погода, не открылся экран. Пока приложение открыто, раз в две минуты проверяем сам источник — по журналу видно, виноват сайт или приложение. Хранится только на телефоне.',
+        ),
+        h(
+          'div',
+          { class: 'card__hint', style: { marginTop: '6px' } },
+          counts.total
+            ? `Записей: ${counts.total} · ошибок: ${counts.errors} · последняя: ${journalTime(counts.last!.at)}`
+            : 'Пока пусто — сбоев не было.',
+        ),
+        last.length
+          ? h(
+              'div',
+              { class: 'journal' },
+              ...last.map((e) =>
+                h(
+                  'div',
+                  { class: `journal__line journal__line--${e.level}` },
+                  h('span', { class: 'journal__time' }, journalTime(e.at)),
+                  h(
+                    'span',
+                    { class: 'journal__text' },
+                    `${levelName[e.level] ?? e.level} · ${e.scope}: ${e.text}${e.repeat && e.repeat > 1 ? ` ×${e.repeat}` : ''}`,
+                  ),
+                ),
+              ),
+            )
+          : null,
+        h(
+          'div',
+          { class: 'chip-row chip-row--wrap', style: { marginTop: '10px' } },
+          h('button', { class: 'btn btn--sm', type: 'button', onClick: () => void this.shareJournal() }, '📄 Выгрузить файл'),
+          h('button', { class: 'btn btn--sm', type: 'button', onClick: () => void this.copyJournal() }, 'Скопировать'),
+          h('button', { class: 'btn btn--sm', type: 'button', onClick: () => void this.probeNow() }, 'Проверить связь'),
+          h('button', { class: 'btn btn--sm', type: 'button', onClick: () => this.clearJournal() }, 'Очистить'),
+        ),
+      ),
+    ];
+  }
+
   private renderSettingsPanel(): HTMLElement[] {
     const s = this.store.get();
     const body = h('div', { class: 'sheet__body' });
@@ -3178,6 +3502,9 @@ export class BusApp {
         ),
       ),
     );
+    body.append(h('div', { class: 'section-title' }, 'Журнал'));
+    body.append(...this.renderJournalCard());
+
     if (this.opts.extraSettings) body.append(...this.opts.extraSettings(this));
     return [
       h(

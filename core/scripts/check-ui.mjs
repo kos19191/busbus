@@ -563,6 +563,105 @@ if (idleRoute) {
   app.provider = busProvider;
 }
 
+// Журнал: внизу настроек, копит сбои, выгружается файлом.
+app.tab = 'settings';
+app.view = 'list';
+app.renderTabbar();
+app.renderSheet();
+await wait();
+const journalCard = $('[data-journal]');
+ok(!!journalCard, 'внизу настроек есть журнал');
+ok(!!journalCard && journalCard.textContent.includes('Журнал связи и ошибок'), 'журнал подписан по-человечески');
+const journalHead = app.journalFileText().split('\n')[0];
+ok(journalHead.startsWith('KrasBus'), 'файл журнала начинается с версии', journalHead);
+ok(app.journalFileText().includes('запуск'), 'в журнале видно запуск приложения');
+
+// «Проверить связь» — запись в журнале появляется без ожидания плановой проверки.
+const probeBtn = $$('.btn').find((b) => b.textContent.includes('Проверить связь'));
+ok(!!probeBtn, 'есть кнопка «Проверить связь»');
+probeBtn.click();
+const loggedProbe = await waitFor(() => (/(^|\n)[^\n]*связь\s/.test(app.journalFileText()) ? true : null), 6000);
+ok(!!loggedProbe, 'проверка связи попадает в журнал', app.journalFileText().trim().split('\n').at(-1));
+
+// Выгрузка в вебе: скачивается текстовый файл с датой в имени.
+let savedBlob = null;
+let savedName = '';
+// Ядро в jsdom берёт URL из Node, а не из window — подменяем оба.
+const origCreate = globalThis.URL.createObjectURL;
+const origAnchorClick = window.HTMLAnchorElement.prototype.click;
+const capture = (blob) => {
+  savedBlob = blob;
+  return 'blob:test';
+};
+globalThis.URL.createObjectURL = capture;
+window.URL.createObjectURL = capture;
+window.HTMLAnchorElement.prototype.click = function () {
+  savedName = this.download;
+};
+const downloadBtn = $$('.btn').find((b) => b.textContent.includes('Выгрузить файл'));
+ok(!!downloadBtn, 'есть кнопка выгрузки файла');
+downloadBtn.click();
+await wait(120);
+ok(/^krasbus-log-\d{8}-\d{4}\.txt$/.test(savedName), 'файл журнала с датой в имени', savedName);
+const savedText = savedBlob && savedBlob.text ? await savedBlob.text() : '';
+ok(savedText.includes('KrasBus') && savedText.includes('связь'), 'в файле есть шапка и записи о связи',
+  savedText.split('\n').slice(0, 2).join(' / '));
+if (origCreate) globalThis.URL.createObjectURL = origCreate;
+else delete globalThis.URL.createObjectURL;
+if (origCreate) window.URL.createObjectURL = origCreate;
+else delete window.URL.createObjectURL;
+window.HTMLAnchorElement.prototype.click = origAnchorClick;
+
+// В APK файл уходит в системное «Поделиться» — оттуда в мессенджер.
+let sharedText = '';
+globalThis.BusBusAndroid = {
+  shareJournal: (text) => {
+    sharedText = text;
+    return 'ok';
+  },
+};
+app.renderSheet();
+await wait();
+const shareBtn = $$('.btn').find((b) => b.textContent.includes('Выгрузить файл'));
+shareBtn.click();
+await wait(120);
+ok(sharedText.includes('KrasBus') && sharedText.includes('связь'), 'в APK журнал уходит в «Поделиться»',
+  String(sharedText.length));
+delete globalThis.BusBusAndroid;
+
+// Значок города рядом с названием — кнопка на сам сайт портала.
+// Плашка города есть на рабочих вкладках, в настройках её нет — возвращаемся.
+app.tab = 'routes';
+app.view = 'list';
+app.renderTabbar();
+app.renderTopbar();
+app.renderSheet();
+await wait();
+const siteBtn = $('.citybar__site');
+ok(!!siteBtn, 'значок города — кнопка');
+let openedSite = '';
+const origOpen = window.open;
+window.open = (url) => {
+  openedSite = String(url);
+  return null;
+};
+siteBtn.click();
+await wait();
+ok(openedSite === 'https://mu-kgt.ru/', 'нажатие на значок города открывает сайт mu-kgt.ru', openedSite);
+window.open = origOpen;
+
+// В APK window.open не работает — ссылку открывает нативная часть.
+let nativeUrl = '';
+globalThis.BusBusAndroid = {
+  openExternal: (url) => {
+    nativeUrl = url;
+  },
+};
+$('.citybar__site').click();
+await wait();
+ok(nativeUrl === 'https://mu-kgt.ru/', 'в APK значок города открывает браузер', nativeUrl);
+delete globalThis.BusBusAndroid;
+
 // Нативные проверки: сеть уходит из потока интерфейса, виджет не копит очереди.
 const mainJava = readFileSync(join(root, 'apk/app/src/main/java/ru/busbus/app/MainActivity.java'), 'utf8');
 ok(mainJava.includes('httpGetAsync'), 'сетевые запросы уходят из потока интерфейса (async-мост)');
@@ -577,6 +676,15 @@ ok(/webView\.onPause\(\)/.test(mainJava), 'в фоне WebView останавл�
 ok(/webView\.onResume\(\)/.test(mainJava), 'при возврате страница снова оживает');
 ok(/dataSignature/.test(appSource) && /touchFooter/.test(appSource),
   'если данные не изменились, экран не пересобирается');
+ok(/weatherRetries < 2/.test(appSource), 'погода повторяет запрос, но не бесконечно');
+ok(/probeSource/.test(appSource) && /120_000/.test(appSource), 'источник проверяется в фоне раз в две минуты');
+
+// Журнал: файл выгружается нативной частью, папка открыта FileProvider.
+ok(mainJava.includes('shareJournal') && mainJava.includes('Intent.ACTION_SEND'),
+  'журнал в APK выгружается через «Поделиться»');
+ok(mainJava.includes('openExternal'), 'внешние ссылки открывает нативная часть');
+const providerPaths = readFileSync(join(root, 'apk/app/src/main/res/xml/update_paths.xml'), 'utf8');
+ok(/cache-path name="logs"/.test(providerPaths), 'FileProvider открывает папку журнала');
 
 ok(errors.length === 0, 'ошибок в консоли нет', errors.join('; '));
 

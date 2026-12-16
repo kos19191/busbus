@@ -35,6 +35,7 @@ export { parseVersion, isNewer } from '${join(root, 'core/src/update.ts').replac
 export { Store, normalizeRefreshSec, defaultRefreshSec, REFRESH_DEMO_SEC, REFRESH_LIVE_SEC, normalizeTileScale, TILE_SCALE_MIN, TILE_SCALE_MAX, THEMES, RECENT_LIMIT } from '${join(root, 'core/src/ui/store.ts').replace(/\\/g, '/')}';
 export { planRoute, groupPlans, planSummary, planStops } from '${join(root, 'core/src/plan.ts').replace(/\\/g, '/')}';
 export { parseWeather, weatherEmoji, weatherText, weatherUrl, WEATHER_TTL_MS } from '${join(root, 'core/src/weather.ts').replace(/\\/g, '/')}';
+export { journalLog, journalList, journalCounts, journalClear, journalText, journalTime, JOURNAL_LIMIT } from '${join(root, 'core/src/journal.ts').replace(/\\/g, '/')}';
 `,
 );
 await build({
@@ -77,6 +78,13 @@ const {
   weatherText,
   weatherUrl,
   WEATHER_TTL_MS,
+  journalLog,
+  journalList,
+  journalCounts,
+  journalClear,
+  journalText,
+  journalTime,
+  JOURNAL_LIMIT,
   parseVersion,
   isNewer,
   haversineM,
@@ -854,6 +862,62 @@ recentStore.toggleStarredStop('Сопка');
 ok(recentStore.get().starredStops.includes('Сопка'), 'остановка добавлена в избранные');
 recentStore.toggleStarredStop('Сопка');
 ok(!recentStore.get().starredStops.includes('Сопка'), 'и убирается повторным нажатием');
+
+console.log('\n== Журнал сбоев и связи ==');
+journalClear();
+ok(journalList().length === 0, 'журнал очищается');
+journalLog('error', 'сеть', 'SocketTimeoutException: Read timed out', 'https://mu-kgt.ru/?m=21 · 15012 мс');
+journalLog('info', 'связь', 'источник отвечает: 200, 640 мс', 'значит связь у телефона есть');
+let journal = journalText({ version: '1.11.4', platform: 'Android', mode: 'live', refreshSec: 15, online: true, connection: '4g' });
+ok(journal.includes('KrasBus 1.11.4'), 'в шапке файла — версия приложения', journal.split('\n')[0]);
+ok(journal.includes('Android') && journal.includes('живой режим') && journal.includes('обновление 15 с'),
+  'в шапке — платформа, режим и интервал обновления');
+ok(journal.includes('сеть есть') && journal.includes('4g'), 'в шапке — состояние сети');
+ok(/\d\d\.\d\d \d\d:\d\d:\d\d\s+ОШИБКА\s+сеть/.test(journal), 'ошибка запроса попала в файл с временем');
+ok(journal.includes('SocketTimeoutException: Read timed out'), 'текст ошибки сохранён как есть');
+ok(journal.includes('mu-kgt.ru') && journal.includes('15012 мс'), 'в подробностях — адрес и длительность');
+ok(journal.includes('источник отвечает: 200'), 'рядом видно, что сам сайт при этом отвечал');
+ok(journalCounts().errors === 1 && journalCounts().total === 2, 'счётчики ошибок и записей верные');
+
+// Одинаковые сбои подряд не раздувают журнал: пишем «×N».
+journalLog('error', 'сеть', 'SocketTimeoutException: Read timed out', 'https://mu-kgt.ru/?m=21 · 15033 мс');
+const repeated = journalList().find((e) => e.scope === 'сеть');
+ok(repeated.repeat === 2 && journalList().length === 2, 'повтор того же сбоя склеивается в одну строку', String(repeated.repeat));
+
+// Журнал не растёт бесконечно: старые записи вытесняются.
+journalClear();
+for (let i = 0; i < JOURNAL_LIMIT + 50; i++) journalLog('info', 'проверка', `запись ${i}`);
+ok(journalList().length === JOURNAL_LIMIT, `в журнале не больше ${JOURNAL_LIMIT} записей`, String(journalList().length));
+ok(journalList().at(-1).text === `запись ${JOURNAL_LIMIT + 49}`, 'остаются самые свежие записи');
+
+// Неудачный запрос сам попадает в журнал (это и покажет пользователь).
+journalClear();
+setHttpImpl(async () => {
+  const e = new Error('Read timed out');
+  e.name = 'SocketTimeoutException';
+  throw e;
+});
+let failed = false;
+try {
+  await httpGet('https://mu-kgt.ru/?m=21&action=getMarshData');
+} catch {
+  failed = true;
+}
+ok(failed, 'запрос с ошибкой падает');
+const netEntry = journalList().at(-1);
+ok(netEntry && netEntry.scope === 'сеть' && /SocketTimeoutException: Read timed out/.test(netEntry.text),
+  'неудачный запрос записан в журнал сам', JSON.stringify(netEntry));
+ok(!!netEntry.detail && netEntry.detail.includes('mu-kgt.ru'), 'в записи есть адрес запроса', String(netEntry.detail));
+
+// Проверка связи не журналируется сама (иначе цикл «сбой → проверка → сбой»).
+journalClear();
+let silentFailed = false;
+try {
+  await httpGet('https://mu-kgt.ru/', { timeoutMs: 5000, journal: false });
+} catch {
+  silentFailed = true;
+}
+ok(silentFailed && journalList().length === 0, 'проверка связи не пишет сама себя в журнал');
 
 rmSync(work, { recursive: true, force: true });
 console.log(failures ? `\nПРОВАЛЕНО проверок: ${failures}` : '\nВсе проверки парсера пройдены');

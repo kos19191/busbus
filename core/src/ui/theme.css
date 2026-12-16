@@ -2001,3 +2001,73 @@ button:focus-visible,
   transform: scale(0.95);
   color: var(--text);
 }
+
+/* Значок города — кнопка: открывает сайт портала. Выглядит как обычный
+   эмодзи, но нажимается и даёт отклик, как все кнопки в приложении. */
+.citybar__site {
+  appearance: none;
+  -webkit-appearance: none;
+  border: 0;
+  background: none;
+  padding: 2px 3px;
+  margin: -2px -3px;
+  border-radius: 8px;
+  line-height: 1;
+  cursor: pointer;
+  color: inherit;
+  font: inherit;
+  transition: transform 0.12s ease, background 0.12s ease;
+}
+
+.citybar__site:active {
+  transform: scale(0.9);
+  background: var(--chip-bg, rgba(128, 128, 128, 0.18));
+}
+
+.citybar__site:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Журнал в настройках: строки моноширинным, чтобы адреса и ошибки читались. */
+.journal {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.journal__line {
+  display: flex;
+  gap: 6px;
+  align-items: baseline;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: calc(10.5px * var(--text-scale));
+  line-height: 1.35;
+  color: var(--muted);
+}
+
+.journal__line--error {
+  color: var(--danger, #e2564b);
+}
+
+.journal__line--warn {
+  color: var(--muted);
+}
+
+.journal__time {
+  flex: none;
+  opacity: 0.75;
+}
+
+.journal__text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.journal__copy {
+  position: fixed;
+  left: -9999px;
+  top: 0;
+  opacity: 0;
+}
