@@ -1,0 +1,141 @@
+[
+  {
+    "name": "mobile-routes",
+    "title": "KrasBus — транспорт Красноярска",
+    "stops": 0,
+    "vehicles": 0,
+    "otherWay": 0,
+    "tiles": 58,
+    "tabs": 3,
+    "canGoBack": false,
+    "logs": []
+  },
+  {
+    "name": "mobile-route",
+    "title": "KrasBus — транспорт Красноярска",
+    "stops": 66,
+    "vehicles": 13,
+    "otherWay": 0,
+    "tiles": 0,
+    "tabs": 3,
+    "canGoBack": true,
+    "hasBothWays": false,
+    "logs": []
+  },
+  {
+    "name": "mobile-route-vehicles",
+    "title": "KrasBus — транспорт Красноярска",
+    "stops": 0,
+    "vehicles": 0,
+    "otherWay": 0,
+    "tiles": 59,
+    "tabs": 3,
+    "canGoBack": false,
+    "logs": []
+  },
+  {
+    "name": "mobile-stops",
+    "title": "KrasBus — транспорт Красноярска",
+    "stops": 0,
+    "vehicles": 0,
+    "otherWay": 0,
+    "tiles": 0,
+    "tabs": 3,
+    "canGoBack": true,
+    "logs": []
+  },
+  {
+    "name": "mobile-board",
+    "title": "KrasBus — транспорт Красноярска",
+    "stops": 0,
+    "vehicles": 0,
+    "otherWay": 0,
+    "tiles": 7,
+    "tabs": 3,
+    "canGoBack": true,
+    "logs": []
+  },
+  {
+    "name": "mobile-settings",
+    "title": "KrasBus — транспорт Красноярска",
+    "stops": 0,
+    "vehicles": 0,
+    "otherWay": 0,
+    "tiles": 0,
+    "tabs": 3,
+    "canGoBack": true,
+    "logs": []
+  },
+  {
+    "name": "desktop-route",
+    "title": "KrasBus — транспорт Красноярска",
+    "stops": 66,
+    "vehicles": 13,
+    "otherWay": 0,
+    "tiles": 0,
+    "tabs": 3,
+    "canGoBack": true,
+    "logs": []
+  },
+  {
+    "name": "mobile-demo-route",
+    "title": "KrasBus — транспорт Красноярска",
+    "stops": 66,
+    "vehicles": 13,
+    "otherWay": 0,
+    "tiles": 0,
+    "tabs": 3,
+    "canGoBack": true,
+    "hasBothWays": false,
+    "logs": []
+  },
+  {
+    "name": "mobile-back-to-routes",
+    "title": "KrasBus — транспорт Красноярска",
+    "stops": 0,
+    "vehicles": 0,
+    "otherWay": 0,
+    "tiles": 59,
+    "tabs": 3,
+    "canGoBack": false,
+    "backWorked": true,
+    "logs": []
+  },
+  {
+    "name": "mobile-demo-scroll",
+    "title": "KrasBus — транспорт Красноярска",
+    "stops": 66,
+    "vehicles": 13,
+    "otherWay": 0,
+    "tiles": 0,
+    "tabs": 3,
+    "canGoBack": true,
+    "scrollBefore": 700,
+    "scrollAfter": 700,
+    "scrollKept": true,
+    "demoMoves": false,
+    "logs": []
+  },
+  {
+    "name": "mobile-live-route",
+    "title": "KrasBus — транспорт Красноярска",
+    "stops": 66,
+    "vehicles": 13,
+    "otherWay": 0,
+    "tiles": 0,
+    "tabs": 3,
+    "canGoBack": true,
+    "logs": []
+  },
+  {
+    "name": "mobile-live-board",
+    "title": "KrasBus — транспорт Красноярска",
+    "stops": 0,
+    "vehicles": 0,
+    "otherWay": 0,
+    "tiles": 7,
+    "tabs": 3,
+    "canGoBack": true,
+    "logs": []
+  }
+]
