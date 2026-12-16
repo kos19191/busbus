@@ -1,0 +1,648 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="sand">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KrasBus — макет виджета</title>
+<style>
+  :root{
+    --bg:#0e1116; --bg-soft:#151a22; --bg-elev:#1b2230; --panel:#161c26;
+    --text:#eef2f7; --muted:#8f9bb0; --muted-2:#66748b;
+    --line:rgba(255,255,255,.08); --line-strong:rgba(255,255,255,.16);
+    --accent:#34d399; --accent-ink:#06281b; --bus:#ff7a1a; --trolley:#3b82f6; --tram:#e11d48;
+    --radius:14px; --radius-sm:10px;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%}
+  body{
+    background:radial-gradient(1200px 700px at 20% -10%, #1c2430, #0b0e13 60%);
+    color:var(--text);
+    font:14px/1.45 -apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;
+    -webkit-font-smoothing:antialiased;
+  }
+  .app{display:grid;grid-template-columns:392px minmax(0,1fr);min-height:100vh}
+  @media (max-width:940px){.app{grid-template-columns:1fr}}
+
+  /* ---------- панель ---------- */
+  .side{
+    border-right:1px solid var(--line);background:var(--panel);
+    padding:16px 16px 40px;max-height:100vh;overflow:auto;
+  }
+  .brand{display:flex;align-items:center;gap:10px;margin-bottom:4px}
+  .brand b{font-size:17px;letter-spacing:.2px}
+  .brand span{color:var(--muted);font-size:12px}
+  .lead{color:var(--muted);font-size:12.5px;margin:0 0 16px}
+  .sec{margin:0 0 14px;border:1px solid var(--line);border-radius:var(--radius);overflow:hidden;background:var(--bg-soft)}
+  .sec>summary{
+    cursor:pointer;list-style:none;padding:11px 13px;font-weight:600;font-size:13.5px;
+    display:flex;align-items:center;justify-content:space-between;gap:8px;
+  }
+  .sec>summary::-webkit-details-marker{display:none}
+  .sec>summary::after{content:'▾';color:var(--muted);font-size:12px;transition:transform .15s}
+  .sec[open]>summary::after{transform:rotate(180deg)}
+  .sec__body{padding:2px 13px 13px;border-top:1px solid var(--line)}
+  .hint{color:var(--muted-2);font-size:11.5px;margin:6px 0 0}
+
+  label.f{display:block;margin:10px 0 0}
+  label.f>span{display:block;color:var(--muted);font-size:11.5px;margin-bottom:4px}
+  input[type=text],input[type=number],textarea,select{
+    width:100%;background:var(--bg-elev);color:var(--text);border:1px solid var(--line-strong);
+    border-radius:9px;padding:8px 10px;font:inherit;font-size:13px;outline:none;
+  }
+  input:focus,textarea:focus,select:focus{border-color:rgba(52,211,153,.6);box-shadow:0 0 0 3px rgba(52,211,153,.12)}
+  textarea{resize:vertical;min-height:96px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px;line-height:1.5}
+  input[type=range]{width:100%;accent-color:var(--accent)}
+  /* переключатель */
+  .sw{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:9px 0 0;font-size:13px}
+  .sw input{appearance:none;width:38px;height:22px;border-radius:11px;background:#2a3342;position:relative;transition:.15s;cursor:pointer;flex:none;border:1px solid var(--line-strong)}
+  .sw input::after{content:'';position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:#93a0b4;transition:.15s}
+  .sw input:checked{background:rgba(52,211,153,.25);border-color:rgba(52,211,153,.5)}
+  .sw input:checked::after{transform:translateX(16px);background:var(--accent)}
+  .row2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  .chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+  .chip{
+    padding:6px 10px;border-radius:999px;border:1px solid var(--line-strong);background:var(--bg-elev);
+    color:var(--text);font:inherit;font-size:12px;cursor:pointer;transition:.12s
+  }
+  .chip:hover{border-color:rgba(255,255,255,.3)}
+  .chip[aria-pressed=true]{background:rgba(52,211,153,.16);border-color:rgba(52,211,153,.55);color:#b6f2d8}
+  .btn{
+    width:100%;margin-top:12px;padding:10px 12px;border-radius:10px;border:1px solid var(--line-strong);
+    background:var(--bg-elev);color:var(--text);font:inherit;font-size:13px;font-weight:600;cursor:pointer
+  }
+  .btn:hover{border-color:rgba(255,255,255,.32)}
+  .btn--primary{background:linear-gradient(180deg,#3ddc9f,#2bbd86);color:#06281b;border-color:transparent}
+
+  /* блоки раскладки */
+  .blocks{display:flex;flex-direction:column;gap:7px;margin-top:10px}
+  .blk{display:flex;align-items:center;gap:8px;background:var(--bg-elev);border:1px solid var(--line);border-radius:10px;padding:7px 8px}
+  .blk[data-off=true]{opacity:.45}
+  .blk__name{flex:1;font-size:12.5px;min-width:0}
+  .blk__name small{display:block;color:var(--muted-2);font-size:11px}
+  .mini{
+    width:26px;height:26px;flex:none;display:grid;place-items:center;border-radius:7px;border:1px solid var(--line-strong);
+    background:#202938;color:var(--text);cursor:pointer;font-size:12px;line-height:1
+  }
+  .mini:hover{background:#273243}
+  .mini[disabled]{opacity:.3;cursor:default}
+
+  /* ---------- сцена ---------- */
+  .stage{
+    padding:26px 26px 60px;display:flex;flex-direction:column;align-items:center;gap:14px;
+    min-height:100vh;justify-content:flex-start
+  }
+  .stage__bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:center;color:var(--muted);font-size:12px}
+  .stage__bar b{color:var(--text)}
+  .phone{
+    width:min(560px,100%);padding:22px 18px;border-radius:34px;
+    background:
+      radial-gradient(120% 80% at 30% 0%, #2c3a4d 0%, #1a2430 45%, #0c1117 100%);
+    border:1px solid rgba(255,255,255,.09);
+    box-shadow:0 30px 70px rgba(0,0,0,.55), inset 0 1px 0 rgba(255,255,255,.07);
+    display:flex;flex-direction:column;gap:16px;align-items:stretch;
+  }
+  .phone__label{color:rgba(255,255,255,.45);font-size:10.5px;letter-spacing:.06em;text-transform:uppercase;text-align:center}
+
+  /* ---------- САМ ВИДЖЕТ ---------- */
+  .wg{
+    /* значения подставляются из настроек, размеры в dp (=px при zoom 1) */
+    display:flex;flex-direction:column;
+    font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;
+    overflow:hidden;
+  }
+  .wg__head{display:flex;align-items:center;gap:8px}
+  .wg__headline{display:flex;align-items:center;gap:8px;min-width:0}
+  .wg__badge{
+    flex:none;display:grid;place-items:center;font-weight:700;border-radius:8px;
+    background:var(--accent,#0F9D6F);color:#fff;padding:0 6px;
+  }
+  .wg__title{flex:1;min-width:0;font-weight:700;overflow-wrap:anywhere}
+  .wg__refresh{flex:none;display:grid;place-items:center;font-weight:700;cursor:pointer;border-radius:50%}
+  .wg__refresh:active{transform:rotate(90deg)}
+  .wg__time{display:flex;align-items:baseline;gap:8px;font-weight:700;letter-spacing:-.01em}
+  .wg__time .mins{white-space:nowrap}
+  .wg__time .clock{margin-left:auto;font-weight:700;white-space:nowrap}
+  .wg__pos{overflow-wrap:anywhere}
+  .wg__pos .k{font-weight:700}
+  .wg__stops{display:flex;flex-direction:column}
+  .st{display:flex;align-items:center;gap:7px;min-width:0}
+  .st__rail{position:relative;flex:none;display:grid;place-items:center}
+  .st__dot{border-radius:50%;background:currentColor;opacity:.35}
+  .st__line{position:absolute;top:0;bottom:0;width:1px;background:currentColor;opacity:.22;left:50%;transform:translateX(-50%)}
+  .st__name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .st__time{margin-left:auto;flex:none;opacity:.75;font-variant-numeric:tabular-nums}
+  .st--done{opacity:.42}
+  .st--bus{color:var(--accent,#0F9D6F);font-weight:700}
+  .st--mine{font-weight:700}
+  .st--mine .st__name{color:inherit}
+  .st__tag{margin-left:6px;font-weight:600;opacity:.8;font-size:.86em;white-space:nowrap}
+  .wg__foot{display:flex;align-items:center;gap:8px}
+  .wg__foot .left{margin-right:auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .wg__foot .right{flex:none;max-width:62%;text-align:right;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+  /* темы виджета — как в приложении */
+  .wg[data-theme='sand']  {--wbg:#FFF6E9;--wline:#E6D9C4;--wink:#241D14;--wmuted:#8A7D6A;--waccent:#0F9D6F}
+  .wg[data-theme='light'] {--wbg:#F4F6F9;--wline:#DCE2EA;--wink:#12181F;--wmuted:#6B7787;--waccent:#0E9F6E}
+  .wg[data-theme='dark']  {--wbg:#161C26;--wline:#2A3444;--wink:#EEF2F7;--wmuted:#93A0B4;--waccent:#34D399}
+  .wg[data-theme='amoled']{--wbg:#000000;--wline:#1D242E;--wink:#F3F6FA;--wmuted:#8C97A6;--waccent:#2DD4BF}
+  .wg[data-theme='blue']  {--wbg:#0F1A2C;--wline:#22304A;--wink:#E8F0FB;--wmuted:#8BA0BF;--waccent:#60A5FA}
+
+  .out{
+    width:min(760px,100%);background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);
+    padding:12px 14px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;
+    white-space:pre-wrap;color:#cfe0f3;max-height:280px;overflow:auto
+  }
+  .note{max-width:760px;color:var(--muted);font-size:12.5px;text-align:center}
+  .note b{color:var(--text)}
+  kbd{background:#202938;border:1px solid var(--line-strong);border-radius:5px;padding:1px 5px;font-size:11px}
+</style>
+</head>
+<body>
+<div class="app">
+
+  <!-- ================= ПАНЕЛЬ ================= -->
+  <aside class="side">
+    <div class="brand">🚌 <b>KrasBus</b> <span>макет виджета</span></div>
+    <p class="lead">Крутите данные и размеры — виджет справа меняется сразу. Когда понравится, нажмите
+      «Скопировать настройки» и пришлите их мне, я перенесу в настоящий виджет.</p>
+
+    <details class="sec" open>
+      <summary>Данные</summary>
+      <div class="sec__body">
+        <div class="row2">
+          <label class="f"><span>Маршрут</span><input id="d-route" type="text" value="50"></label>
+          <label class="f"><span>Вид транспорта</span>
+            <select id="d-kind">
+              <option value="bus" selected>Автобус</option>
+              <option value="trolley">Троллейбус</option>
+              <option value="tram">Трамвай</option>
+              <option value="electro">Электробус</option>
+              <option value="minibus">Маршрутка</option>
+            </select>
+          </label>
+        </div>
+        <label class="f"><span>Остановка (заголовок)</span><input id="d-stop" type="text" value="Наб. р. Фонтанки"></label>
+        <label class="f"><span>Направление (конечная)</span><input id="d-dir" type="text" value="к «А.С. «Малая Балканская ул.»»"></label>
+        <div class="row2">
+          <label class="f"><span>Через, мин</span><input id="d-mins" type="number" value="4" min="0" max="90"></label>
+          <label class="f"><span>Во сколько</span><input id="d-clock" type="text" value="12:44"></label>
+        </div>
+        <label class="f"><span>Борт (номер машины)</span><input id="d-board" type="text" value="1234"></label>
+        <label class="f"><span>Погода</span><input id="d-weather" type="text" value="☀️ +3° · ветер 2 м/с"></label>
+        <div class="sw"><span>Считать «через N остановок» из списка</span><input id="d-auto" type="checkbox" checked></div>
+        <label class="f"><span>Свой текст «где машина» (если авторасчёт выключен)</span>
+          <input id="d-pos" type="text" value="борт 1234 · едет к «Театральная пл.»"></label>
+        <label class="f"><span>Остановки: <code>Название | время</code> — по одной в строке</span>
+          <textarea id="d-stops">А.С. «Малая Балканская ул.»
+Наб. р. Фонтанки
+Театральная пл. | 12:41
+Лермонтовский пр. | 12:43
+Садовая ул. | 12:47
+Гороховая ул. | 12:50</textarea>
+        </label>
+        <div class="row2">
+          <label class="f"><span>Машина едет к остановке №</span><input id="d-busat" type="number" value="3" min="1"></label>
+          <label class="f"><span>Моя остановка №</span><input id="d-mine" type="number" value="1" min="1"></label>
+        </div>
+        <p class="hint">Номер считается сверху списка. «Через N остановок» = моя − машина.</p>
+      </div>
+    </details>
+
+    <details class="sec" open>
+      <summary>Стиль и размер</summary>
+      <div class="sec__body">
+        <label class="f"><span>Тема</span>
+          <select id="s-theme">
+            <option value="sand" selected>Песочная (по умолчанию в приложении)</option>
+            <option value="light">Светлая</option>
+            <option value="dark">Тёмная</option>
+            <option value="amoled">Чёрная (OLED)</option>
+            <option value="blue">Синяя ночь</option>
+          </select>
+        </label>
+        <div class="row2">
+          <label class="f"><span>Ширина, dp</span><input id="s-w" type="number" value="320" min="180" max="600"></label>
+          <label class="f"><span>Высота, dp</span><input id="s-h" type="number" value="132" min="80" max="420"></label>
+        </div>
+        <div class="chips" id="s-sizechips">
+          <button class="chip" data-w="250" data-h="110">4×2</button>
+          <button class="chip" data-w="320" data-h="132">4×2+</button>
+          <button class="chip" data-w="320" data-h="180">4×3</button>
+          <button class="chip" data-w="320" data-h="240">4×4</button>
+        </div>
+        <div class="row2">
+          <label class="f"><span>Отступ внутри, dp <b id="v-pad">12</b></span><input id="s-pad" type="range" min="4" max="20" value="12"></label>
+          <label class="f"><span>Скругление, dp <b id="v-radius">20</b></span><input id="s-radius" type="range" min="0" max="30" value="20"></label>
+        </div>
+        <div class="row2">
+          <label class="f"><span>Масштаб просмотра ×<b id="v-zoom">1.5</b></span><input id="s-zoom" type="range" min="0.8" max="2.4" step="0.1" value="1.5"></label>
+          <label class="f"><span>Межстрочный, dp <b id="v-gap">4</b></span><input id="s-gap" type="range" min="0" max="12" value="4"></label>
+        </div>
+        <div class="row2">
+          <label class="f"><span>Прозрачность плашки, % <b id="v-alpha">100</b></span><input id="s-alpha" type="range" min="40" max="100" step="1" value="100"></label>
+          <label class="f"><span>Свой акцент</span>
+            <input id="s-accent" type="color" value="#0F9D6F" style="height:34px;padding:2px">
+          </label>
+        </div>
+        <div class="sw"><span>Акцент из темы</span><input id="s-accent-auto" type="checkbox" checked></div>
+        <div class="sw"><span>Показывать плашку маршрута</span><input id="s-badge" type="checkbox" checked></div>
+        <div class="sw"><span>Кнопка ⟳</span><input id="s-refresh" type="checkbox" checked></div>
+        <div class="sw"><span>Линии-«рельсы» у остановок</span><input id="s-rails" type="checkbox" checked></div>
+        <div class="sw"><span>Время у остановок</span><input id="s-stimes" type="checkbox" checked></div>
+      </div>
+    </details>
+
+    <details class="sec" open>
+      <summary>Раскладка: блоки и размеры текста</summary>
+      <div class="sec__body">
+        <p class="hint" style="margin-top:10px">Стрелки меняют порядок, ползунок — размер шрифта (sp).</p>
+        <div class="blocks" id="s-blocks"></div>
+      </div>
+    </details>
+
+    <details class="sec">
+      <summary>Готовые варианты</summary>
+      <div class="sec__body">
+        <p class="hint" style="margin-top:10px">Нажмите — данные сохранятся, поменяется только раскладка.</p>
+        <div class="chips">
+          <button class="chip" data-preset="compact">Плотный (как 1.6.1)</button>
+          <button class="chip" data-preset="stops">С остановками</button>
+          <button class="chip" data-preset="header">Шапка + таймлайн</button>
+          <button class="chip" data-preset="big">Крупное время</button>
+        </div>
+      </div>
+    </details>
+
+    <button class="btn btn--primary" id="copy">Скопировать настройки</button>
+    <button class="btn" id="reset">Сбросить к 1.6.1</button>
+    <p class="hint" style="margin-top:12px">Ничего не ломается: это отдельная страница-макет,
+      приложение и настоящий виджет не затронуты.</p>
+  </aside>
+
+  <!-- ================= СЦЕНА ================= -->
+  <main class="stage">
+    <div class="stage__bar">
+      <span>Виджет <b id="out-size">320×132 dp</b></span>
+      <span>·</span>
+      <span>шрифт заголовка <b id="out-title">13</b> sp</span>
+      <span>·</span>
+      <span>время <b id="out-time">24</b> sp</span>
+      <span>·</span>
+      <span>масштаб <b id="out-zoom">1.5×</b></span>
+    </div>
+
+    <div class="phone">
+      <div class="phone__label">рабочий стол · так это будет выглядеть</div>
+      <div id="wg" class="wg"></div>
+      <div class="phone__label" id="phone-note">Batterie · 12:44</div>
+    </div>
+
+    <div class="out" id="json"></div>
+    <p class="note">Меняется всё: тексты, размеры, порядок строк, тема. Если что-то не влезает —
+      видно сразу, виджет обрежет так же, как Android.</p>
+  </main>
+</div>
+
+<script>
+(() => {
+  const $ = (s, r = document) => r.querySelector(s);
+  const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+  const clamp = (n, a, b) => Math.min(b, Math.max(a, n));
+  // structuredClone есть не везде (старые WebView, jsdom) — простой клон через JSON
+  const clone = o => JSON.parse(JSON.stringify(o));
+
+  const DEFAULT = {
+    data: {
+      route: '50', kind: 'bus', stop: 'Наб. р. Фонтанки',
+      dir: 'к «А.С. «Малая Балканская ул.»»',
+      mins: 4, clock: '12:44', board: '1234',
+      weather: '☀️ +3° · ветер 2 м/с',
+      auto: true, pos: 'борт 1234 · едет к «Садовая ул.»',
+      stops: 'Гороховая ул. | 12:38\nСадовая ул. | 12:40\nЛермонтовский пр. | 12:43\nТеатральная пл. | 12:47\nНаб. р. Фонтанки | 12:50',
+      busAt: 2, mine: 5,
+    },
+    style: {
+      theme: 'sand', w: 320, h: 180, pad: 12, radius: 20, zoom: 1.5, gap: 4,
+      alpha: 100, accent: '#0F9D6F', accentAuto: true,
+      badge: true, refresh: true, rails: true, stimes: true,
+    },
+    // порядок и размеры блоков
+    blocks: [
+      { id: 'head',  name: 'Заголовок',         hint: 'остановка + маршрут + ⟳', on: true,  size: 13 },
+      { id: 'time',  name: 'Время',             hint: '«через 4 мин» + «в 12:44»', on: true, size: 22 },
+      { id: 'pos',   name: 'Где машина',        hint: 'борт · едет к · через N остановок', on: true, size: 11 },
+      { id: 'stops', name: 'Список остановок',  hint: 'шкала: где едет и где вы', on: true, size: 11, count: 4 },
+      { id: 'foot',  name: 'Подвал',            hint: 'погода слева, направление справа', on: true, size: 10 },
+    ],
+  };
+
+  const KIND = {
+    bus:     { label: 'Автобус',     color: '#ff7a1a' },
+    trolley: { label: 'Троллейбус',  color: '#3b82f6' },
+    tram:    { label: 'Трамвай',     color: '#e11d48' },
+    electro: { label: 'Электобус',   color: '#059669' },
+    minibus: { label: 'Маршрутка',   color: '#8b5cf6' },
+  };
+
+  let S = load();
+
+  function load() {
+    try {
+      const raw = localStorage.getItem('busbus.widget.mock');
+      if (raw) return merge(clone(DEFAULT), JSON.parse(raw));
+    } catch (e) {}
+    return clone(DEFAULT);
+  }
+  function merge(base, over) {
+    for (const k of Object.keys(over || {})) {
+      if (over[k] && typeof over[k] === 'object' && !Array.isArray(over[k]) && base[k]) merge(base[k], over[k]);
+      else base[k] = over[k];
+    }
+    return base;
+  }
+  function save() {
+    try { localStorage.setItem('busbus.widget.mock', JSON.stringify(S)); } catch (e) {}
+  }
+
+  /* ---------- разбор данных ---------- */
+  const plural = (n, one, few, many) => {
+    const m10 = n % 10, m100 = n % 100;
+    if (m10 === 1 && m100 !== 11) return one;
+    if (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14)) return few;
+    return many;
+  };
+  const stopsWord = n => plural(n, 'остановку', 'остановки', 'остановок');
+
+  function parsedStops() {
+    return S.data.stops.split('\n').map(l => l.trim()).filter(Boolean).map(line => {
+      const [name, time] = line.split('|').map(x => (x || '').trim());
+      return { name, time: time || '' };
+    });
+  }
+  function busAt() { return clamp(+S.data.busAt || 1, 1, Math.max(1, parsedStops().length)); }
+  function mine()  { return clamp(+S.data.mine  || 1, 1, Math.max(1, parsedStops().length)); }
+  function remaining() { return Math.max(0, mine() - busAt()); }
+
+  function positionText() {
+    if (!S.data.auto) return S.data.pos || '';
+    const list = parsedStops(), b = busAt();
+    const target = list[b - 1];
+    const head = S.data.board ? `борт ${S.data.board} · ` : '';
+    const rem = remaining();
+    const tail = rem > 0
+      ? ` · через ${rem} ${stopsWord(rem)}`
+      : (rem === 0 ? ' · уже на вашей остановке' : ' · проехал');
+    return `${head}едет к «${target ? target.name : '—'}»${tail}`;
+  }
+  function timeText() {
+    const m = clamp(+S.data.mins || 0, 0, 999);
+    if (m <= 0) return { mins: 'на подходе', clock: S.data.clock ? `в ${S.data.clock}` : '' };
+    return { mins: `через ${m} ${plural(m, 'минуту', 'минуты', 'минут')}`, clock: S.data.clock ? `в ${S.data.clock}` : '' };
+  }
+
+  /* ---------- рендер виджета ---------- */
+  function renderWidget() {
+    const wg = $('#wg');
+    const st = S.style;
+    const dp = v => (v * st.zoom) + 'px';
+    const kind = KIND[S.data.kind] || KIND.bus;
+
+    wg.dataset.theme = st.theme;
+    wg.style.width = dp(st.w);
+    wg.style.height = dp(st.h);
+    wg.style.padding = dp(st.pad);
+    wg.style.borderRadius = dp(st.radius);
+    wg.style.gap = dp(st.gap);
+    const cs = getComputedStyle(wg);
+    const baseBg = (cs.getPropertyValue('--wbg') || '#FFF6E9').trim();
+    const baseLine = (cs.getPropertyValue('--wline') || '#E6D9C4').trim();
+    const baseAccent = (cs.getPropertyValue('--waccent') || '#0F9D6F').trim();
+    const a = Math.max(0.2, Math.min(1, st.alpha / 100));
+    wg.style.background = rgba(baseBg, a);
+    wg.style.border = `1px solid ${rgba(baseLine, Math.min(1, a + 0.15))}`;
+    if (st.accentAuto) wg.style.removeProperty('--waccent');
+    else wg.style.setProperty('--waccent', st.accent);
+    const accentNow = st.accentAuto ? baseAccent : st.accent;
+    wg.style.setProperty('--accent', accentNow);
+    wg.style.color = 'var(--wink)';
+    wg.style.boxShadow = '0 10px 24px rgba(0,0,0,.35)';
+
+
+    const t = timeText();
+    const parts = [];
+
+    for (const b of S.blocks) {
+      if (!b.on) continue;
+      const sp = n => dp(n);
+
+      if (b.id === 'head') {
+        parts.push(`<div class="wg__head">
+          ${st.badge ? `<span class="wg__badge" style="font-size:${sp(b.size - 3)};color:#fff;background:${kind.color}">${esc(S.data.route)}</span>` : ''}
+          <span class="wg__title" style="font-size:${sp(b.size)};line-height:1.15">${esc(S.data.stop)}</span>
+          ${st.refresh ? `<span class="wg__refresh" style="width:${sp(b.size + 7)};height:${sp(b.size + 7)};font-size:${sp(b.size + 2)};background:color-mix(in srgb, var(--waccent) 12%, transparent);color:var(--waccent)" title="обновить">⟳</span>` : ''}
+        </div>`);
+      }
+
+      if (b.id === 'time') {
+        parts.push(`<div class="wg__time" style="font-size:${sp(b.size)};line-height:1.05">
+          <span class="mins" style="color:${accentNow}">${esc(t.mins)}</span>
+          ${t.clock ? `<span class="clock" style="font-size:${sp(Math.round(b.size * 0.55))};color:var(--wink);opacity:.9">${esc(t.clock)}</span>` : ''}
+        </div>`);
+      }
+
+      if (b.id === 'pos') {
+        parts.push(`<div class="wg__pos" style="font-size:${sp(b.size)};line-height:1.35;color:var(--wmuted)">${esc(positionText())}</div>`);
+      }
+
+      if (b.id === 'stops') {
+        parts.push(stopsHtml(b, dp, sp, st, accentNow));
+      }
+
+      if (b.id === 'foot') {
+        parts.push(`<div class="wg__foot" style="font-size:${sp(b.size)};color:var(--wmuted);margin-top:auto">
+          <span class="left">${esc(S.data.weather)}</span>
+          <span class="right">${esc(S.data.dir)}</span>
+        </div>`);
+      }
+    }
+
+    wg.innerHTML = parts.join('');
+    $('#out-size').textContent = `${st.w}×${st.h} dp`;
+    $('#out-time').textContent = (S.blocks.find(x => x.id === 'time') || {}).size || '—';
+    $('#out-title').textContent = (S.blocks.find(x => x.id === 'head') || {}).size || '—';
+    $('#out-zoom').textContent = st.zoom + '×';
+    $('#phone-note').textContent = `Batterie · ${S.data.clock || '—'} · ${kind.label} ${S.data.route}`;
+    $('#json').textContent = JSON.stringify({
+      layout: S.blocks.map(b => `${b.id}:${b.on ? 'on' : 'off'}@${b.size}sp`).join(' '),
+      style: S.style,
+      computed: { position: positionText(), time: t, remaining: remaining() },
+    }, null, 2);
+  }
+
+  function stopsHtml(b, dp, sp, st, accentNow) {
+    const list = parsedStops(), m = mine(), bus = busAt();
+    // Как в приложении: показываем ближайшие остановки впереди машины
+    const n = Math.max(1, b.count || 4);
+    let from = Math.max(0, bus - 1);
+    let to = Math.min(list.length, from + n);
+    from = Math.max(0, Math.min(from, to - n));
+    const win = list.slice(from, to);
+
+    const rows = win.map((s, i) => {
+      const idx = from + i + 1;
+      const cls = ['st'];
+      if (idx < bus) cls.push('st--done');
+      if (idx === bus) cls.push('st--bus');
+      if (idx === m) cls.push('st--mine');
+      const dot = Math.round(b.size * 0.55) * st.zoom;
+      return `<div class="${cls.join(' ')}" style="font-size:${dp(b.size)};line-height:1.5">
+        <span class="st__rail" style="width:${dp(b.size)}">
+          ${st.rails ? '<span class="st__line"></span>' : ''}
+          ${idx === bus ? `<span class="st__bus" aria-hidden="true">🚌</span>` : `<span class="st__dot" style="width:${dot}px;height:${dot}px"></span>`}
+        </span>
+        <span class="st__name">${esc(s.name)}</span>
+        ${st.stimes && s.time ? `<span class="st__time">${esc(s.time)}</span>` : ''}
+      </div>`;
+    }).join('');
+
+    return `<div class="wg__stops" style="gap:0">${rows}</div>`;
+  }
+
+  const rgba = (hex, alpha) => {
+    const h = String(hex).replace('#', '').trim();
+    if (h.length < 6) return hex;
+    const r = parseInt(h.slice(0, 2), 16), g = parseInt(h.slice(2, 4), 16), b = parseInt(h.slice(4, 6), 16);
+    return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+  };
+  const esc = s => String(s == null ? '' : s)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+  /* ---------- панель блоков ---------- */
+  function renderBlocks() {
+    const box = $('#s-blocks');
+    box.innerHTML = S.blocks.map((b, i) => `
+      <div class="blk" data-off="${!b.on}">
+        <button class="mini" data-up="${i}" ${i === 0 ? 'disabled' : ''} title="выше">↑</button>
+        <button class="mini" data-down="${i}" ${i === S.blocks.length - 1 ? 'disabled' : ''} title="ниже">↓</button>
+        <span class="blk__name">${esc(b.name)}<small>${esc(b.hint)}</small></span>
+        <input type="range" min="8" max="34" step="1" value="${b.size}" data-size="${i}"
+               style="width:78px;flex:none" title="размер шрифта">
+        ${b.id === 'stops' ? `<input type="range" min="2" max="6" step="1" value="${b.count || 4}" data-count="${i}"
+               style="width:46px;flex:none" title="сколько строк остановок">` : ''}
+        <span style="width:30px;flex:none;color:var(--muted);font-size:11px;text-align:right">${b.size}</span>
+        <button class="mini" data-toggle="${i}" title="показать/скрыть">${b.on ? '👁' : '🚫'}</button>
+      </div>`).join('');
+  }
+
+  /* ---------- привязка ---------- */
+  function bind() {
+    const map = {
+      'd-route': ['data', 'route', 'text'], 'd-kind': ['data', 'kind', 'select'],
+      'd-stop': ['data', 'stop', 'text'], 'd-dir': ['data', 'dir', 'text'],
+      'd-mins': ['data', 'mins', 'number'], 'd-clock': ['data', 'clock', 'text'],
+      'd-board': ['data', 'board', 'text'], 'd-weather': ['data', 'weather', 'text'],
+      'd-pos': ['data', 'pos', 'text'], 'd-stops': ['data', 'stops', 'text'],
+      'd-busat': ['data', 'busAt', 'number'], 'd-mine': ['data', 'mine', 'number'],
+      'd-auto': ['data', 'auto', 'check'],
+      's-theme': ['style', 'theme', 'select'], 's-w': ['style', 'w', 'number'], 's-h': ['style', 'h', 'number'],
+      's-pad': ['style', 'pad', 'number'], 's-radius': ['style', 'radius', 'number'],
+      's-zoom': ['style', 'zoom', 'number'], 's-gap': ['style', 'gap', 'number'],
+      's-alpha': ['style', 'alpha', 'number'], 's-accent': ['style', 'accent', 'text'],
+      's-accent-auto': ['style', 'accentAuto', 'check'],
+      's-badge': ['style', 'badge', 'check'], 's-refresh': ['style', 'refresh', 'check'],
+      's-rails': ['style', 'rails', 'check'], 's-stimes': ['style', 'stimes', 'check'],
+    };
+    for (const [id, [grp, key, type]] of Object.entries(map)) {
+      const el = document.getElementById(id);
+      if (!el) continue;
+      el.addEventListener('input', () => {
+        S[grp][key] = type === 'check' ? el.checked : type === 'number' ? +el.value : el.value;
+        save(); syncLabels(); renderWidget();
+      });
+    }
+    $$('#s-sizechips .chip').forEach(c => c.addEventListener('click', () => {
+      S.style.w = +c.dataset.w; S.style.h = +c.dataset.h;
+      $('#s-w').value = S.style.w; $('#s-h').value = S.style.h;
+      save(); renderWidget();
+    }));
+    $$('#s-blocks .mini').forEach(btn => btn.addEventListener('click', () => {
+      const i = +(btn.dataset.up ?? btn.dataset.down ?? btn.dataset.toggle);
+      if (btn.dataset.toggle !== undefined) S.blocks[i].on = !S.blocks[i].on;
+      else if (btn.dataset.up !== undefined && i > 0) [S.blocks[i - 1], S.blocks[i]] = [S.blocks[i], S.blocks[i - 1]];
+      else if (btn.dataset.down !== undefined && i < S.blocks.length - 1) [S.blocks[i + 1], S.blocks[i]] = [S.blocks[i], S.blocks[i + 1]];
+      save(); renderBlocks(); renderWidget();
+    }));
+    $$('#s-blocks input[data-count]').forEach(r => r.addEventListener('input', () => {
+      S.blocks[+r.dataset.count].count = +r.value;
+      save(); renderWidget();
+    }));
+    $$('#s-blocks input[data-size]').forEach(r => r.addEventListener('input', () => {
+      S.blocks[+r.dataset.size].size = +r.value;
+      save(); renderBlocks(); renderWidget();
+    }));
+    $$('[data-preset]').forEach(c => c.addEventListener('click', () => applyPreset(c.dataset.preset)));
+    $('#copy').addEventListener('click', async () => {
+      const txt = JSON.stringify({ style: S.style, blocks: S.blocks, data: S.data }, null, 2);
+      try { await navigator.clipboard.writeText(txt); $('#copy').textContent = 'Скопировано ✓'; }
+      catch (e) { $('#copy').textContent = 'Скопируйте блок ниже'; }
+      setTimeout(() => ($('#copy').textContent = 'Скопировать настройки'), 1600);
+    });
+    $('#reset').addEventListener('click', () => {
+      S = clone(DEFAULT); save(); hydrate(); renderBlocks(); renderWidget();
+    });
+  }
+
+  function applyPreset(name) {
+    const P = {
+      compact: { head: [1, 13], time: [1, 24], pos: [1, 11], stops: [0, 11], foot: [1, 11] },
+      stops:   { head: [1, 13], time: [1, 22], pos: [1, 11], stops: [1, 11], foot: [1, 10] },
+      header:  { head: [1, 12], time: [1, 26], pos: [1, 11], stops: [1, 11], foot: [1, 10] },
+      big:     { head: [1, 14], time: [1, 30], pos: [1, 12], stops: [0, 11], foot: [1, 11] },
+    }[name];
+    if (!P) return;
+    for (const b of S.blocks) { const p = P[b.id]; if (p) { b.on = !!p[0]; b.size = p[1]; } }
+    S.style.h = name === 'compact' ? 132 : 180;
+    const sb = S.blocks.find(x => x.id === 'stops');
+    if (sb) sb.count = name === 'header' ? 3 : 4;
+    $('#s-h').value = S.style.h;
+    save(); renderBlocks(); renderWidget();
+  }
+
+  function syncLabels() {
+    $('#v-pad').textContent = S.style.pad;
+    $('#v-radius').textContent = S.style.radius;
+    $('#v-zoom').textContent = S.style.zoom.toFixed(1);
+    $('#v-gap').textContent = S.style.gap;
+    $('#v-alpha').textContent = S.style.alpha;
+    $('#s-theme').dataset.val = S.style.theme;
+  }
+
+  function hydrate() {
+    const set = (id, v, type) => {
+      const el = document.getElementById(id); if (!el) return;
+      if (type === 'check') el.checked = !!v; else el.value = v;
+    };
+    const d = S.data, st = S.style;
+    set('d-route', d.route, 'text'); set('d-kind', d.kind, 'select'); set('d-stop', d.stop, 'text');
+    set('d-dir', d.dir, 'text'); set('d-mins', d.mins, 'number'); set('d-clock', d.clock, 'text');
+    set('d-board', d.board, 'text'); set('d-weather', d.weather, 'text'); set('d-pos', d.pos, 'text');
+    set('d-stops', d.stops, 'text'); set('d-busat', d.busAt, 'number'); set('d-mine', d.mine, 'number');
+    set('d-auto', d.auto, 'check');
+    set('s-theme', st.theme, 'select'); set('s-w', st.w, 'number'); set('s-h', st.h, 'number');
+    set('s-pad', st.pad, 'number'); set('s-radius', st.radius, 'number');
+    set('s-zoom', st.zoom, 'number'); set('s-gap', st.gap, 'number');
+    set('s-alpha', st.alpha, 'number'); set('s-accent', st.accent, 'text');
+    set('s-accent-auto', st.accentAuto, 'check');
+    set('s-badge', st.badge, 'check'); set('s-refresh', st.refresh, 'check');
+    set('s-rails', st.rails, 'check'); set('s-stimes', st.stimes, 'check');
+  }
+
+  hydrate();
+  renderBlocks();
+  bind();
+  syncLabels();
+  renderWidget();
+})();
+</script>
+</body>
+</html>
