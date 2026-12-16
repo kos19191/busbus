@@ -734,7 +734,13 @@ mem.clear();
 store = new Store();
 ok(store.get().tileScale === 0.8, 'плитки по умолчанию мелкие — 80 %', String(store.get().tileScale));
 ok(store.get().theme === 'sand', 'тема по умолчанию — песочная', String(store.get().theme));
-ok(THEMES.length >= 4, 'тем несколько на выбор', THEMES.join(', '));
+ok(THEMES.length >= 10, 'тем много на выбор', THEMES.join(', '));
+const pastels = ['lavender', 'mint', 'peach', 'sky', 'blush'];
+ok(pastels.every((t) => THEMES.includes(t)), 'есть нежные пастельные темы', pastels.join(', '));
+ok(THEMES[THEMES.length - 1] === 'auto', '«как в системе» — последней');
+const themedStore = new Store();
+themedStore.set({ theme: 'lavender' });
+ok(themedStore.get().theme === 'lavender', 'пастельная тема сохраняется в настройках');
 
 ok(normalizeTileScale(0.5) === TILE_SCALE_MIN, 'слишком мелкий масштаб поднимается до минимума', String(normalizeTileScale(0.5)));
 ok(normalizeTileScale(9) === TILE_SCALE_MAX, 'слишком крупный опускается до максимума', String(normalizeTileScale(9)));

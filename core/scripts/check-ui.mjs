@@ -629,6 +629,55 @@ ok(sharedText.includes('KrasBus') && sharedText.includes('связь'), 'в APK 
   String(sharedText.length));
 delete globalThis.BusBusAndroid;
 
+// Темы: пастельные на месте, каждая применяется и полна переменных.
+const themeCss = readFileSync(join(root, 'core/src/ui/theme.css'), 'utf8');
+const themeNamesShown = $$('.theme-card__name').map((n) => n.textContent);
+ok(themeNamesShown.length === 11, 'в настройках все темы', String(themeNamesShown.length));
+const pastelNames = ['Лавандовая', 'Мятная', 'Персиковая', 'Небесная', 'Пудровая'];
+ok(pastelNames.every((n) => themeNamesShown.includes(n)), 'нежные темы видны в списке', themeNamesShown.join(', '));
+const needVars = ['--bg:', '--bg-soft:', '--panel:', '--text:', '--muted:', '--line:', '--accent:', '--accent-ink:', '--shadow:'];
+for (const id of ['lavender', 'mint', 'peach', 'sky', 'blush']) {
+  const block = themeCss.slice(themeCss.indexOf(`[data-theme='${id}']`));
+  const body = block.slice(0, block.indexOf('}'));
+  const missing = needVars.filter((v) => !body.includes(v));
+  ok(!missing.length, `тема «${id}» задаёт все цвета`, missing.join(' '));
+}
+// Контраст: текст и приглушённый текст должны читаться на фоне каждой темы
+// (WCAG AA для мелкого текста — 4.5:1). Иначе «нежная» тема окажется нежной
+// настолько, что её не прочитать.
+const lum = (hex) => {
+  const h = hex.replace('#', '');
+  const c = [0, 2, 4]
+    .map((i) => parseInt(h.slice(i, i + 2), 16) / 255)
+    .map((v) => (v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4)));
+  return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+};
+const contrast = (a, b) => {
+  const [hi, lo] = lum(a) > lum(b) ? [lum(a), lum(b)] : [lum(b), lum(a)];
+  return (hi + 0.05) / (lo + 0.05);
+};
+const cssVars = (text) => Object.fromEntries([...text.matchAll(/--([a-z0-9-]+):\s*([^;]+);/g)].map((m) => [m[1], m[2].trim()]));
+const rootBlock = themeCss.slice(themeCss.indexOf(':root {'), themeCss.indexOf('}', themeCss.indexOf(':root {')));
+for (const id of ['lavender', 'mint', 'peach', 'sky', 'blush']) {
+  const start = themeCss.indexOf(`[data-theme='${id}']`);
+  const block = cssVars(rootBlock + themeCss.slice(start, themeCss.indexOf('}', start)));
+  const textRatio = contrast(block.text, block.bg);
+  const mutedRatio = contrast(block.muted, block.bg);
+  ok(textRatio >= 7 && mutedRatio >= 4.5, `тема «${id}» читается`, `текст ${textRatio.toFixed(1)}:1, приглушённый ${mutedRatio.toFixed(1)}:1`);
+}
+
+const lavenderCard = $$('.theme-card').find((c) => c.textContent.includes('Лавандовая'));
+ok(!!lavenderCard, 'карточка лавандовой темы нажимается');
+lavenderCard.click();
+await wait();
+ok(window.document.documentElement.dataset.theme === 'lavender', 'лавандовая тема применилась',
+  window.document.documentElement.dataset.theme);
+const mintCard = $$('.theme-card').find((c) => c.textContent.includes('Мятная'));
+mintCard.click();
+await wait();
+ok(window.document.documentElement.dataset.theme === 'mint', 'мятная тема применилась',
+  window.document.documentElement.dataset.theme);
+
 // Значок города рядом с названием — кнопка на сам сайт портала.
 // Плашка города есть на рабочих вкладках, в настройках её нет — возвращаемся.
 app.tab = 'routes';
@@ -647,7 +696,7 @@ window.open = (url) => {
 };
 siteBtn.click();
 await wait();
-ok(openedSite === 'https://mu-kgt.ru/', 'нажатие на значок города открывает сайт mu-kgt.ru', openedSite);
+ok(openedSite === 'https://mu-kgt.ru/informing/wap/marsh/', 'нажатие на значок города открывает маршруты на сайте портала', openedSite);
 window.open = origOpen;
 
 // В APK window.open не работает — ссылку открывает нативная часть.
@@ -659,7 +708,7 @@ globalThis.BusBusAndroid = {
 };
 $('.citybar__site').click();
 await wait();
-ok(nativeUrl === 'https://mu-kgt.ru/', 'в APK значок города открывает браузер', nativeUrl);
+ok(nativeUrl === 'https://mu-kgt.ru/informing/wap/marsh/', 'в APK значок города открывает браузер', nativeUrl);
 delete globalThis.BusBusAndroid;
 
 // Нативные проверки: сеть уходит из потока интерфейса, виджет не копит очереди.

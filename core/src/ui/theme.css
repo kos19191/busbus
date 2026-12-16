@@ -101,6 +101,98 @@
   --shadow-sm: 0 4px 12px rgba(20, 30, 50, 0.1);
 }
 
+/* Пастельные темы: светлые, но цветные фоны — меньше белого, мягче для глаз.
+   Насыщенность акцента выше фона, чтобы кнопки и цифры читались. */
+:root[data-theme='lavender'] {
+  --bg: #f2eefc;
+  --bg-soft: #f8f5ff;
+  --bg-elev: #ffffff;
+  --panel: rgba(253, 251, 255, 0.96);
+  --panel-solid: #fdfbff;
+  --text: #282141;
+  --muted: #655c85;
+  --muted-2: #8b83a8;
+  --line: rgba(60, 40, 110, 0.1);
+  --line-strong: rgba(60, 40, 110, 0.18);
+  --accent: #6d5be0;
+  --accent-2: #5b49cc;
+  --accent-ink: #ffffff;
+  --shadow: 0 12px 28px rgba(70, 50, 120, 0.16);
+  --shadow-sm: 0 4px 12px rgba(70, 50, 120, 0.12);
+}
+
+:root[data-theme='mint'] {
+  --bg: #ebf6f0;
+  --bg-soft: #f4fbf7;
+  --bg-elev: #ffffff;
+  --panel: rgba(252, 255, 253, 0.96);
+  --panel-solid: #fcfffd;
+  --text: #16352a;
+  --muted: #4f7062;
+  --muted-2: #7d9a8b;
+  --line: rgba(20, 80, 60, 0.1);
+  --line-strong: rgba(20, 80, 60, 0.18);
+  --accent: #0f8a6b;
+  --accent-2: #0a7659;
+  --accent-ink: #ffffff;
+  --shadow: 0 12px 28px rgba(20, 80, 60, 0.14);
+  --shadow-sm: 0 4px 12px rgba(20, 80, 60, 0.1);
+}
+
+:root[data-theme='peach'] {
+  --bg: #fdf0e8;
+  --bg-soft: #fff7f1;
+  --bg-elev: #ffffff;
+  --panel: rgba(255, 251, 247, 0.96);
+  --panel-solid: #fffbf7;
+  --text: #3a2318;
+  --muted: #7c6152;
+  --muted-2: #a28676;
+  --line: rgba(120, 70, 40, 0.1);
+  --line-strong: rgba(120, 70, 40, 0.18);
+  --accent: #c85a2c;
+  --accent-2: #b04f24;
+  --accent-ink: #ffffff;
+  --shadow: 0 12px 28px rgba(120, 70, 40, 0.14);
+  --shadow-sm: 0 4px 12px rgba(120, 70, 40, 0.1);
+}
+
+:root[data-theme='sky'] {
+  --bg: #ebf3fb;
+  --bg-soft: #f5f9ff;
+  --bg-elev: #ffffff;
+  --panel: rgba(251, 253, 255, 0.96);
+  --panel-solid: #fbfdff;
+  --text: #17293d;
+  --muted: #55697f;
+  --muted-2: #8598ad;
+  --line: rgba(30, 70, 120, 0.1);
+  --line-strong: rgba(30, 70, 120, 0.18);
+  --accent: #2f71b4;
+  --accent-2: #2a67a6;
+  --accent-ink: #ffffff;
+  --shadow: 0 12px 28px rgba(30, 70, 120, 0.14);
+  --shadow-sm: 0 4px 12px rgba(30, 70, 120, 0.1);
+}
+
+:root[data-theme='blush'] {
+  --bg: #fbeef2;
+  --bg-soft: #fff6f9;
+  --bg-elev: #ffffff;
+  --panel: rgba(255, 250, 252, 0.96);
+  --panel-solid: #fffafc;
+  --text: #3a1f2c;
+  --muted: #7d5a6b;
+  --muted-2: #a3808f;
+  --line: rgba(120, 50, 80, 0.1);
+  --line-strong: rgba(120, 50, 80, 0.18);
+  --accent: #bd4a72;
+  --accent-2: #a94266;
+  --accent-ink: #ffffff;
+  --shadow: 0 12px 28px rgba(120, 50, 80, 0.14);
+  --shadow-sm: 0 4px 12px rgba(120, 50, 80, 0.1);
+}
+
 * {
   box-sizing: border-box;
   -webkit-tap-highlight-color: transparent;

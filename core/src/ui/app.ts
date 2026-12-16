@@ -4,7 +4,7 @@ import { setProxy } from '../transport/http';
 import type { DataMode, Route, RouteStop, Stop, StopBoard, TransportKind, Vehicle } from '../transport/types';
 import { CITY, KIND_COLOR, KIND_LABEL } from '../transport/types';
 import { krkCatalogEntry, krkQueryOf, krkRoutesAtStop, krkStaticStops, krkStopSides } from '../transport/krsk';
-import { Store, APP_FONTS, NEAR_RADII, defaultRefreshSec, normalizeRefreshSec, normalizeTileScale, TILE_SCALE_MIN, TILE_SCALE_MAX, type SelectionState } from './store';
+import { Store, APP_FONTS, NEAR_RADII, THEMES, defaultRefreshSec, normalizeRefreshSec, normalizeTileScale, TILE_SCALE_MIN, TILE_SCALE_MAX, type SelectionState } from './store';
 import { fetchLatestRelease, isNewer, type ReleaseInfo } from '../update';
 import { formatDistance, hasGeoData, nearestStops, walkMinutes, type NearStop } from '../geo';
 import { groupPlans, planRoute, planStops, planSummary, type PlanOption } from '../plan';
@@ -37,8 +37,10 @@ import {
   vehicleCard,
 } from './components';
 
-/** Сайт портала: открывается по нажатию на значок города. */
-export const SITE_URL = 'https://mu-kgt.ru/';
+/** Сайт портала: открывается по нажатию на значок города — сразу маршруты. */
+export const SITE_URL = 'https://mu-kgt.ru/informing/wap/marsh/';
+/** Адрес для проверки связи: лёгкая главная страница, а не список маршрутов. */
+const PROBE_URL = 'https://mu-kgt.ru/';
 
 type Tab = 'routes' | 'plan' | 'stops' | 'settings';
 type View = 'list' | 'route' | 'vehicle' | 'board' | 'plan' | 'widget';
@@ -180,10 +182,25 @@ function loadWidgetLook(): WidgetLook {
 }
 
 /** Палитра для темы: 'auto' берёт цвета приложения, с учётом тёмной системы. */
+/**
+ * Плашка под пастельные темы приложения: в списке тем виджета их нет (там
+ * шесть базовых), но в режиме «как в приложении» плашка должна совпадать с
+ * экраном — иначе на лавандовом фоне висит песочный виджет.
+ */
+const PASTEL_WIDGET_PALETTES: Record<string, WidgetPalette> = {
+  lavender: { bg: '#F7F3FF', ink: '#282141', muted: '#7A7091', line: '#E4DBF7', accent: '#6D5BE0' },
+  mint: { bg: '#F1FAF6', ink: '#16352A', muted: '#6E8B7E', line: '#D5EBE1', accent: '#0F8A6B' },
+  peach: { bg: '#FFF6EF', ink: '#3A2318', muted: '#8E7565', line: '#F1DFD2', accent: '#C85A2C' },
+  sky: { bg: '#F2F7FD', ink: '#17293D', muted: '#6E8399', line: '#DBE6F2', accent: '#2F71B4' },
+  blush: { bg: '#FFF5F8', ink: '#3A1F2C', muted: '#90707F', line: '#F2DCE4', accent: '#BD4A72' },
+};
+
 function resolvePalette(theme: WidgetThemeId, appTheme: string): WidgetPalette {
   const id = theme === 'auto' ? appTheme : theme;
   const found = WIDGET_THEMES.find((t) => t.id === id);
   if (found) return found.palette;
+  const pastel = PASTEL_WIDGET_PALETTES[id];
+  if (pastel) return pastel;
   return WIDGET_THEMES[1].palette;
 }
 
@@ -1015,7 +1032,7 @@ export class BusApp {
 
   /** Куда стучимся проверкой: в APK — портал, в вебе — срез, из которого берём данные. */
   private probeUrl(): string {
-    return isNativeHttp() ? SITE_URL : snapshotUrl();
+    return isNativeHttp() ? PROBE_URL : snapshotUrl();
   }
 
   /** Один запрос к источнику с записью результата в журнал. */
@@ -3268,6 +3285,11 @@ export class BusApp {
       blue: 'Синяя',
       light: 'Светлая',
       sand: 'Песочная',
+      lavender: 'Лавандовая',
+      mint: 'Мятная',
+      peach: 'Персиковая',
+      sky: 'Небесная',
+      blush: 'Пудровая',
       auto: 'Как в системе',
     };
     const themePreview: Record<string, { bg: string; card: string; text: string; accent: string }> = {
@@ -3276,6 +3298,11 @@ export class BusApp {
       blue: { bg: '#0a1220', card: '#14223a', text: '#e8f0fb', accent: '#60a5fa' },
       light: { bg: '#f2f5f9', card: '#ffffff', text: '#10151c', accent: '#34d399' },
       sand: { bg: '#efe8dc', card: '#fffaf1', text: '#241d14', accent: '#0f9d6f' },
+      lavender: { bg: '#f2eefc', card: '#ffffff', text: '#282141', accent: '#6d5be0' },
+      mint: { bg: '#ebf6f0', card: '#ffffff', text: '#16352a', accent: '#0f8a6b' },
+      peach: { bg: '#fdf0e8', card: '#ffffff', text: '#3a2318', accent: '#c85a2c' },
+      sky: { bg: '#ebf3fb', card: '#ffffff', text: '#17293d', accent: '#2f71b4' },
+      blush: { bg: '#fbeef2', card: '#ffffff', text: '#3a1f2c', accent: '#bd4a72' },
       auto: { bg: 'linear-gradient(135deg, #0e1116 50%, #f2f5f9 50%)', card: '#1b2230', text: '#eef2f7', accent: '#34d399' },
     };
     const themeCard = (id: string) => {
@@ -3311,8 +3338,12 @@ export class BusApp {
         'div',
         { class: 'card' },
         h('div', { class: 'row__title' }, 'Тема'),
-        h('div', { class: 'card__hint', style: { marginTop: '4px' } }, 'Цвета интерфейса. «Как в системе» следует настройке телефона.'),
-        h('div', { class: 'theme-grid' }, ...['dark', 'amoled', 'blue', 'light', 'sand', 'auto'].map(themeCard)),
+        h(
+          'div',
+          { class: 'card__hint', style: { marginTop: '4px' } },
+          'Цвета интерфейса: тёмные, светлые и нежные пастельные. «Как в системе» следует настройке телефона.',
+        ),
+        h('div', { class: 'theme-grid' }, ...THEMES.map((id) => themeCard(id))),
       ),
     );
 
@@ -3635,6 +3666,14 @@ export class BusApp {
     const t = this.store.get().theme;
     const auto = window.matchMedia?.('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
     document.documentElement.dataset.theme = t === 'auto' ? auto : t;
+    // Цвет статус-бара в браузере/веб-версии — из фона новой темы.
+    try {
+      const meta = document.querySelector('meta[name="theme-color"]');
+      const bg = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim();
+      if (meta && bg) meta.setAttribute('content', bg);
+    } catch {
+      /* нет мета-тега — не критично */
+    }
     // Ползунок размера плиток живёт в CSS-переменной: так масштаб меняется
     // мгновенно, без перерисовки списка
     this.applyTileScale(this.store.get().tileScale);

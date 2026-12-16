@@ -1,9 +1,35 @@
 import type { DataMode, Route, TransportKind } from '../transport/types';
 import { safeLocalGet, safeLocalSet } from './dom';
 
-/** Тема оформления: три тёмных варианта, светлая и «песочная». */
-export type ThemeId = 'dark' | 'amoled' | 'blue' | 'light' | 'sand' | 'auto';
-export const THEMES: ThemeId[] = ['dark', 'amoled', 'blue', 'light', 'sand', 'auto'];
+/**
+ * Тема оформления: три тёмных варианта, две нейтрально-светлые и пять
+ * пастельных («нежных») — лавандовая, мятная, персиковая, небесная и пудровая.
+ */
+export type ThemeId =
+  | 'dark'
+  | 'amoled'
+  | 'blue'
+  | 'light'
+  | 'sand'
+  | 'lavender'
+  | 'mint'
+  | 'peach'
+  | 'sky'
+  | 'blush'
+  | 'auto';
+export const THEMES: ThemeId[] = [
+  'dark',
+  'amoled',
+  'blue',
+  'light',
+  'sand',
+  'lavender',
+  'mint',
+  'peach',
+  'sky',
+  'blush',
+  'auto',
+];
 
 /** Радиусы поиска остановок рядом: ближе 200 м — «за углом», 1000 м — «дойти можно». */
 export const NEAR_RADII = [200, 500, 1000];
